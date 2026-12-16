@@ -1,0 +1,6 @@
+game-path.txt
+*.zip
+*.bak*
+
+# git credential 提示残留（Windows 保留名），勿提交
+CON

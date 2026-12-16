@@ -10,6 +10,7 @@
   // ==================== 设置 ====================
   const SETTINGS_KEY = 'pbBot.settings.v4';      // 设置保存在浏览器 localStorage 里的键名
   const defaults = {                             // 所有开关的默认值
+    enabled: true,        // 2026-12-05 F8 总开关（挂起/恢复整个 bot，含自动开局；面板可调）
     autoMove: true,       // 自动走位（总开关：收集、躲怪都靠它）
     autoDodge: true,      // 被包围时自动滑铲脱身（Shift）
     autoJump: true,       // 自动跳跃（Space），防止被高墙卡住
@@ -567,6 +568,7 @@
   function frame(run, input) {
     try {
       const now = performance.now();
+      if (!cfg.enabled) return;                  // 2026-12-05 F8 总开关：关 → 整个 bot 挂起（frame 早退，只留面板和热键）
       state.lastFrame = now;                     // 面板用它判断“是否在对局中”
       if (state.run !== run) {                   // 新的一局
         state.run = run;                         // 记下当前对局（自动下一局、面板用）
@@ -1073,18 +1075,6 @@
       }
       watchModal(run, now);                      // 看门狗：弹窗卡太久就重开
 
-      // 2026-12-05 OBSERVE-MODE（YG 要求）：选人界面出现时按 Esc 关掉，不自动开局——
-      //   留在主菜单/弹窗上让用户肉眼观察断线重连后的真实落点。日志写 localStorage+console。
-      if (!run && document.querySelector('.ls-grid, .ls-go, .scr-title')) {
-        if (now - (state.obsEscAt || 0) > 1500) {
-          state.obsEscAt = now;
-          try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); } catch {}
-          const t = document.querySelector('.scr-title')?.textContent || '';
-          console.log('[pb-observe] 选人界面出现(' + t.trim().slice(0, 20) + ') → Esc 关闭 ' + new Date().toLocaleTimeString());
-          try { localStorage.setItem('pbObserve.log', ((localStorage.getItem('pbObserve.log') || '') + '\n' + Date.now() + ' esc-select ' + t.trim().slice(0, 20)).slice(-4000)); } catch {}
-        }
-        state.autoStartAt = now; // 持续抑制 flow（不点 开始游戏/出发）
-      }
       // 2026-12-04：主菜单自动开局。崩溃/重建后页面停在主菜单，没有 run → frame 不会被调用，
       //   state.run 一直为空。这里用独立定时器检测菜单按钮，按 开始游戏→经典模式→选初始宝可梦→出发
       //   顺序点进游戏（经典模式=自由不计排名，符合挂机刷日常）。每步 800ms 节流防连点。
@@ -1124,7 +1114,8 @@
 
   // ==================== 面板 UI ====================
   const TOGGLES = [                              // [分区, [[设置名, 显示文字, 快捷键], …]]
-    ['移动', [['autoMove', '自动走位 + 收集', 'F8'], ['autoDodge', '被包围时滑铲'], ['autoJump', '自动跳跃（防卡墙）', 'F6']]],
+    ['总开关', [['enabled', 'F8：挂起 / 恢复整个 bot（自动化全停，局面保持）', 'F8']]],
+    ['移动', [['autoMove', '自动走位 + 收集'], ['autoDodge', '被包围时滑铲'], ['autoJump', '自动跳跃（防卡墙）', 'F6']]],
     ['优先收集', [['getMeta', '局外资源（Bonk、线索）'], ['getMons', '捕捉虚弱的精灵'], ['freeCage', '解救笼中精灵（花钱）'],
       ['openFree', '免费精灵球'], ['getLoot', '金币 / 道具 / 经验'], ['openPaid', '付费精灵球（钱够时）']]],
     ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
@@ -1277,13 +1268,26 @@
 
     // 快捷键（捕获阶段，比游戏先收到）
     const onKey = (e) => {
-      const map = { F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
+      const map = { F5: 'enabled', F6: 'autoJump', F7: 'collapsed', F9: 'autoPick', F10: 'autoRestart' };
       const k = map[e.code];
       if (!k) return;
+      if (k === 'enabled' && e.repeat) return;   // F8 长按补帧防抖（用户肌肉记忆是 F8 → F5/F8 都认）
       cfg[k] = !cfg[k]; save(); sync(); e.preventDefault();
+      if (k === 'enabled') {
+        log('F8 总开关 → ' + (cfg.enabled ? '开启（bot 全部恢复）' : '挂起（暂停一切自动化，局面保持现状）'));
+        if (!cfg.enabled && state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // 挂起时取消正在等待的下一局
+      }
       if (k === 'autoRestart' && !cfg.autoRestart && state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // 关掉时取消正在等待的下一局
     };
     addEventListener('keydown', onKey, true); keyHandlers.push(onKey);
+    // 2026-12-05：F8 也切总开关（历史上 F8 = autoMove；YG 的肌肉记忆是 F8 停整个 bot）。F5 保留为同一开关。
+    const onKey8 = (e) => {
+      if (e.code !== 'F8' || e.repeat) return;
+      cfg.enabled = !cfg.enabled; save(); sync(); e.preventDefault();
+      log('F8 总开关 → ' + (cfg.enabled ? '开启（bot 全部恢复）' : '挂起（暂停一切自动化，局面保持现状）'));
+      if (!cfg.enabled && state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
+    };
+    addEventListener('keydown', onKey8, true); keyHandlers.push(onKey8);
 
     // 每 0.3 秒刷新状态栏、当前目标、统计和记录
     every(() => {
