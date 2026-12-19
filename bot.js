@@ -36,8 +36,12 @@
     autoStyle: true,      // 招式风格选择（精神利刃等招式到 4 级时）自动选第一个
     autoTera: true,       // 太晶水晶选择（Cristal Tera）自动选第一个
     autoVariant: true,    // 招式满级后的变体选择（Variante de）自动选第一个
+    autoVitEvo: true,     // 维生素进化（两种维生素满级后弹窗）：默认选第一个（进化）
     autoRoute: true,      // 打完守护者后的路线之径（Caminos de la Ruta）自动选第 1 个
     autoRelic: true,      // 裂隙遗物：优先收藏(方案)/高品质，栏位满了替换最低品质
+    autoMerchant: true,   // 神秘商人（nv 遭遇 rocket）：主动前往，优先选高品质道具（传说交易 > 史诗交易）
+    autoTablet: true,     // 未知图腾石板（nv 遭遇 tab）：主动前往拾取（每块给一个宝珠，集齐 4 块开未知图腾密室）
+    autoSlowpoke: true,   // 井边的呆呆兽（nv 遭遇 slowpoke）：主动前往，默认选第 1 个，不可选则选第 2 个
     sealCount: 0,         // 普通模式挑战守护者前的挑战封印（Sellos del Desafío）自动选几个：0-3
     prefer: 'farm',       // 选卡策略：farm 刷奖励 | rarity 稀有度 | moves 招式 | stats 属性
     usePlan: true,        // 方案（配置计划）里的卡和道具最优先
@@ -93,7 +97,15 @@
     stylePicked: null,         // 已经自动选过风格的弹窗元素（同一个弹窗只点一次）
     teraPicked: null,          // 已经自动选过太晶水晶的弹窗元素（同一个弹窗只点一次）
     variantPicked: null,       // 已经自动选过变体的弹窗元素（同一个弹窗只点一次）
+    vitEvoPicked: null,        // 已经自动选过维生素进化的弹窗元素（同一个弹窗只点一次）
     routePicked: null,         // 已经自动选过路线之径的弹窗元素（同一个弹窗只点一次）
+    merchantPicked: null,      // 已经自动选过神秘商人交易的弹窗元素（同一个弹窗只点一次）
+    slowpokePicked: null,      // 已经自动选过井边的呆呆兽的弹窗元素（同一个弹窗只点一次）
+    dojoEl: null,              // 当前正在处理的道场弹窗元素
+    dojoAt: 0,                 // 上次操作道场弹窗的时间（等渲染/重绘）
+    dojoStep: 0,               // 道场进度：0 未选挑战 / 1 已选挑战等选祝福 / 2 已选祝福待确认 / 3 已确认
+    dojoChoice: null,          // 选中的道场挑战 { i, el, key, belt }
+    dojoSkip: new WeakSet(),   // 弹窗里全是排除挑战的道场 → 这一区不再去
     relicEl: null,             // 当前正在处理的裂隙遗物弹窗元素
     relicAt: 0,                // 上次操作遗物弹窗的时间（等渲染稳定）
     relicStep: 0,              // 遗物选择进度：0 未选 / 1 已选，等替换界面 / 2 已决定
@@ -166,10 +178,24 @@
   }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // 紫色（史诗/耿鬼）和金色祭坛
   const purpleOk = (run) => false;               // 金色、紫色祭坛：永远不开
+  // ===== 新遭遇系统 nv（build mxua1qy7 源码实证）=====
+  //   神秘商人：placeEncounter → addNovel(kind='nv', data={nv:'enc', scene:'rocket'})，按 E 弹 3 张 nv-card 交易。
+  //   未知图腾石板：placeTablet → addNovel(kind='nv', data={nv:'tab'}, 201)，按 E 直接拾取（takeTablet：每块给 1 个宝珠，
+  //   集齐 4 块开启未知图腾密室——传奇道具 + 2 个超级球）。
+  //   井边的呆呆兽：addNovel(kind='nv', data={nv:'enc', scene:'slowpoke'})，按 E 弹 nv-cards：第 1 张「Despertarlo/
+  //   Wake it up/叫醒它」（需要水/超能属性招式，否则 .off）、第 2 张「Esperar a su lado/Wait by its side/在它身边等待」
+  //   （圈内站 15 秒得稀有或更好道具）、第 3 张「继续赶路」。
+  //   太晶水晶：placeTera → addNovel(kind='nv', data={nv:'tera', model:'ruins_crystals'})，按 E 弹「Cristal Tera」选一个
+  //   太晶属性（30 秒内该属性招式 +50% 伤害）；弹窗由原有 nvTera 分支按 cfg.autoTera 自动选第 1 张。
+  const isMerchant = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'rocket';
+  const isTablet = (o) => o?.kind === 'nv' && o.data?.nv === 'tab';
+  const isSlowpoke = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'slowpoke';
+  const isTera = (o) => o?.kind === 'nv' && o.data?.nv === 'tera';
+  const nvLabel = (o) => isMerchant(o) ? '神秘商人' : isSlowpoke(o) ? '井边的呆呆兽' : isTablet(o) ? '未知图腾石板' : isTera(o) ? '太晶水晶' : o.kind;
   function objectWeight(run, o) {                // 地图互动物的权重（0 = 不碰）
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // 已经用过的跳过（传送门除外）
     const seen = state.visited.get(o);                        // 脚本互动过的：NPC 类这一区不再去；传送门 20 秒后再试；
-    if (seen && performance.now() - seen < (o.kind === 'bill' ? 60000 : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? 1500 : 4000)) return 0; // 宝箱等 4 秒后还没打开就再试（游戏开箱有 1.7 秒冷却）；传送门 1.5 秒后再按一次（附近有没开的超级球时游戏要按两次）
+    if (seen && performance.now() - seen < (o.kind === 'bill' || isMerchant(o) ? 60000 : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? 1500 : 4000)) return 0; // 宝箱等 4 秒后还没打开就再试（游戏开箱有 1.7 秒冷却）；传送门 1.5 秒后再按一次（附近有没开的超级球时游戏要按两次）
     const ia = run.interactables, gold = run.gold || 0, hp = run.player.hp / run.player.maxHp;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // 局外资源：Bonk 代币、任务线索
     switch (o.kind) {
@@ -198,12 +224,17 @@
         return cfg.portal ? 6 : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;      // 百变怪：复制一个道具（有道具才去）
       case 'meowth': return cfg.useNpc ? 14 : 0;                                // 喵喵商店：买第一个买得起的
-      case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // 道场挑战：30 级以后才去
+      case 'dojo': return cfg.useNpc && !state.dojoSkip.has(o) && !(run.dojo && !run.dojo.done) && (run.player.level || 0) > 100 ? 15 : 0; // 空手道馆：等级超过 100 级才交互（挑战/祝福在弹窗里按策略选）
       case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;            // Bill 融合机：两个招式都满 8 级才去
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0; // 多边兽、道场、巢穴、Bill：选第一个
       case 'slots': return cfg.useNpc ? 6 : 0;                                  // 老虎机：转一次就走
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0; // 化石（翼龙）：选第二个选项                    // 化石：花最大血量复活，血多才去
       case 'hypno': return cfg.useNpc ? 6 : 0;                                  // 催眠貘：打开后直接点“完成”，不忘招式
+      case 'nv': return isMerchant(o) ? (cfg.autoMerchant ? 16 : 0)              // 神秘商人：主动前往（史诗/传说道具交易）
+        : isSlowpoke(o) ? (cfg.autoSlowpoke ? 16 : 0)                            // 井边的呆呆兽：主动前往（默认选第 1 个，不可选则选第 2 个）
+        : isTablet(o) ? (cfg.autoTablet ? 16 : 0)                                // 未知图腾石板：主动拾取
+        : isTera(o) ? (cfg.autoTera ? 14 : 0)                                    // 太晶水晶：主动前往按 E 交互（弹窗按 autoTera 选第 1 个属性）
+        : 0;                                                                     // 其它 nv 不碰
       default: return 0;                         // 爬塔/远征模式专用的东西不碰
     }
   }
@@ -557,7 +588,7 @@
         w *= cfg.iaBoost;                        // 地图互动点整体加权（尽量多去拿；面板可调），远处也不降权
         // 免费的互动（不花钱）：越近权重越大，乘上 1 + 2 × (1 - 距离/30)，贴脸时 ×3，30 米外 ×1
         if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
-        consider(o.x, o.z, w, o.kind, NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // 互动点：整张地图都去；考虑下一站，按最短路线一串串拿
+        consider(o.x, o.z, w, nvLabel(o), NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // 互动点：整张地图都去；考虑下一站，按最短路线一串串拿
       }
       const pk = run.pickups;                    // 地上拾取物
       if (cfg.getLoot && pk) for (let i = 0; i < pk.n; i++) {
@@ -798,7 +829,7 @@
         state.visited.set(near, now);            // 记下来，同一个东西不反复去
         state.session = { kind: near.kind, start: now, acted: false }; // 弹窗处理器要知道是谁打开的、选过没有
         if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // 召唤首领后跑开
-        try { ia.interact(near); log('互动：' + cn(near.kind)); } catch {}
+        try { ia.interact(near); log('互动：' + cn(nvLabel(near))); } catch {}
       }
 
       // --- 看门狗：watchMin 分钟里一直没离开 3 米范围 → 真卡死了，重开这一局 ---
@@ -988,6 +1019,23 @@
     } catch {}
   }
 
+  // ==================== 道场（Dojo Karate）识别辅助 ====================
+  // build mxua1qy7 源码实证：试炼列表 il 的 key/名称；offers 来自 run.interactables 里 dojo 互动物 data.offers（[{key,belt}]，同 .dj-trial 顺序）。
+  const DOJO_TRIAL_CN = { wave: '百拳', rush: '连射', circle: '圈内套路', chain: '连击链', elites: '精英猎手', statue: '树木站姿', race: '道馆竞速', untouched: '毫发无伤', master: '与师父决斗' };
+  const DOJO_BELT_CN = { 1: '绿带', 2: '棕带', 3: '黑带' };
+  // 排除：道馆竞速 race（按顺序跑光柱，黑带 10 根）、树木站姿 statue（站着不动）、毫发无伤 untouched（不能被碰到）
+  const DOJO_BAD = new Set(['race', 'statue', 'untouched']);
+  const dojoTrialKeyFromText = (txt) => /百拳|Cien Pu|Hundred Fists/i.test(txt) ? 'wave'
+    : /连射|Ráfaga/i.test(txt) ? 'rush'
+    : /圈内套路|Kata del c|Circle kata/i.test(txt) ? 'circle'
+    : /连击链|Cadena de golpes|Combo chain/i.test(txt) ? 'chain'
+    : /精英猎手|Cazaélites|Elite hunter/i.test(txt) ? 'elites'
+    : /树木站姿|Postura del árbol|Tree stance/i.test(txt) ? 'statue'
+    : /道馆竞速|Carrera del dojo|Dojo dash/i.test(txt) ? 'race'
+    : /毫发无伤|Sin un rasgu|Not a scratch/i.test(txt) ? 'untouched'
+    : /与师父决斗|Duelo con el maestro|Duel with the master/i.test(txt) ? 'master' : '';
+  const dojoBeltFromText = (txt) => /黑带|negro|black/i.test(txt) ? 3 : /棕带|marr[oó]n|brown/i.test(txt) ? 2 : 1;
+
   // ==================== 其它弹窗：最简单的处理方式 ====================
   // 第 1 步（弹窗出现 2.5 秒后）：选第一个能选的——
   //   商店：第一个买得起的；老虎机：转一次；其它卡片弹窗（遗物、百变怪、多边兽、道场、契约…）：第一张能点的卡。
@@ -1073,6 +1121,59 @@
       }
       return;
     }
+    // ===== 空手道馆（Dojo Karate，build mxua1qy7 源码实证）=====
+    //   openDojo → ui.showDojo(.dj-modal)：左侧 .dj-trial 挑战（offers 按 belt 升序），右侧 .dj-stat 祝福效果，
+    //   右下 .dj-go 确认。面板开关沿用 useNpc；等级门槛在 objectWeight（>100 级才去）。
+    //   策略：优先最高带位（黑带 > 棕带 > 绿带）；排除 race(光柱) / statue(站着不动) / untouched(不能被碰到)；
+    //   祝福效果选 pickupRange（拾取范围）；没有合适的挑战就点「Ahora no」并跳过这个道场。
+    if (m.classList.contains('dj-modal') || m.querySelector('.dj')) {
+      if (!cfg.useNpc) return;
+      if (state.dojoEl !== m) { state.dojoEl = m; state.dojoAt = now; state.dojoStep = 0; state.dojoChoice = null; return; }
+      if (now - state.dojoAt < 500) return;
+      const trialEls = [...m.querySelectorAll('.dj-trial')];
+      if (!trialEls.length) return;
+      if (state.dojoStep === 0) {
+        const int = state.run?.interactables?.list?.find((o) => o.kind === 'dojo');
+        const offers = Array.isArray(int?.data?.offers) ? int.data.offers : [];
+        const list = trialEls.map((el, i) => {
+          const txt = (el.textContent || '').replace(/\s+/g, ' ');
+          const key = offers[i]?.key || dojoTrialKeyFromText(txt);
+          const belt = offers[i]?.belt || dojoBeltFromText(el.querySelector('.dj-belt')?.textContent || txt);
+          return { i, el, key, belt };
+        });
+        const ok = list.filter((x) => x.key && !DOJO_BAD.has(x.key));
+        if (!ok.length) {
+          if (int) state.dojoSkip.add(int);
+          state.dojoStep = 3;
+          m.querySelector('.dj-acts button.btn.ghost')?.click();
+          log('道场：没有合适的挑战（已排除光柱/站桩/无伤），暂不参加');
+          return;
+        }
+        const best = ok.reduce((a, b) => (b.belt > a.belt ? b : a));
+        state.dojoChoice = best;
+        if (!best.el.classList.contains('on')) best.el.click();   // 切换挑战会重建右侧 .dj-stat 列表
+        state.dojoStep = 1; state.dojoAt = now;
+        return;
+      }
+      if (state.dojoStep === 1) {
+        const stats = [...m.querySelectorAll('.dj-stat')];
+        const pr = stats.find((b) => /拾取范围|rango de recogida|pickup range/i.test(b.textContent || ''));
+        if (pr && !pr.classList.contains('on')) pr.click();      // 点祝福会再次重建 .dj-stat
+        state.dojoStep = 2; state.dojoAt = now;
+        return;
+      }
+      if (state.dojoStep === 2) {
+        const ch = state.dojoChoice, go = m.querySelector('.dj-go');
+        if (go && ch) {
+          state.dojoStep = 3;
+          go.click();
+          const statOn = (m.querySelector('.dj-stat.on')?.textContent || '').trim();
+          log(`道场：选${DOJO_BELT_CN[ch.belt] || ch.belt + '带'}「${DOJO_TRIAL_CN[ch.key] || ch.key}」，效果选${/拾取范围|rango de recogida|pickup range/i.test(statOn) ? '拾取范围' : statOn || '当前祝福'}`);
+        }
+        return;
+      }
+      return;
+    }
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // 灰掉的（买不起/已满）不点
     const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
     // ===== 招式风格 / 太晶水晶 / 招式变体 / 路线之径（nv-cards 卡片弹窗，共用 dM 渲染）=====
@@ -1095,6 +1196,87 @@
     const nvVariant = nvCards.length > 0 && /Variante de|的变体|\bVariant\b/i.test(nvTitle);
     const nvRoute = nvCards.length > 0 && (/Caminos de la Ruta|路线之径|路線之徑|Route Paths/i.test(nvTitle) ||
       (nvHasCancel && nvZoneCards));
+    const nvCardText = (c) => (c.textContent || '').replace(/\s+/g, ' ').trim();
+    const isLeave = (c) => /继续赶路|繼續趕路|Seguir tu camino|Go on your way/i.test(nvCardText(c));
+    // ===== 维生素进化（nv 弹窗，build mxua1qy7 源码实证）=====
+    //   两种维生素都满级时 askVitEvo → dM 弹窗：标题「Evolución de vitaminas / Vitamin evolution / 维生素进化」，
+    //   2 张 .nv-card：第 1 张「进化」(yes，获得合成效果)，第 2 张「Ahora no / 以后再说」(no，本局不再询问)，无取消按钮。
+    //   按开关 autoVitEvo：默认选第 1 张。
+    const nvIsVitEvo = nvCards.length > 0 && (
+      /维生素进化|Evolución de vitaminas|Vitamin evolution/i.test(nvTitle) ||
+      (nvCards.length === 2 && !nvHasCancel &&
+        nvCards.some((c) => /本局内不会再询问|No volverá a preguntarse|won't be asked again/i.test(nvCardText(c))))
+    );
+    if (nvIsVitEvo) {
+      if (!cfg.autoVitEvo) return;                                               // 开关关掉：不碰这个弹窗
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
+      if (now - state.modalSeen < 700) return;
+      if (state.vitEvoPicked === m) return;                                      // 已经点过，等它关
+      const pick = nvCards.find((c) => !c.classList.contains('off'));
+      state.vitEvoPicked = m;
+      if (pick) { pick.click(); log('维生素进化：自动选第 1 个（进化）'); }
+      return;
+    }
+    // ===== 神秘商人（nv 遭遇 scene=rocket，build mxua1qy7 源码实证）=====
+    //   interact → cardsWindow → dM 渲染 .rl-wrap.nv-wrap：3 张 .nv-card = 史诗交易(epic) /
+    //   传说交易(legend) / 继续赶路(leave，HT() 卡片)，外加取消按钮「继续赶路」。
+    //   史诗交易 = 一件史诗或更好的道具（本局最大 HP -15%）；传说交易 = 一件传说道具（本局最大 HP -30%）。
+    //   按开关 autoMerchant：优先选最高品质的可选交易（传说 > 史诗），没有可选交易才选「继续赶路」。
+    const nvIsMerchant = nvCards.length > 0 && (
+      /神秘商人|mercader sombrío|shady merchant/i.test(nvTitle) ||
+      nvCards.some((c) => /史诗交易|传说交易|Trato épico|Trato legendario|Epic deal|Legendary deal/i.test(nvCardText(c)))
+    );
+    if (nvIsMerchant) {
+      if (!cfg.autoMerchant) return;                                            // 开关关掉：不碰这个弹窗
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
+      if (now - state.modalSeen < 700) return;
+      if (state.merchantPicked === m) return;                                   // 已经点过，等它关
+      const quality = (c) => {
+        const t = nvCardText(c);
+        if (/传说|傳說|legendar|legendary/i.test(t)) return 3;                  // 传说交易（最高品质）
+        if (/史诗|史詩|épic|epic/i.test(t)) return 2;                           // 史诗交易
+        return 0;
+      };
+      const deals = nvCards.filter((c) => !c.classList.contains('off') && !isLeave(c));
+      state.merchantPicked = m;
+      if (deals.length) {
+        const scores = deals.map(quality);
+        const best = scores.some((q) => q > 0) ? scores.indexOf(Math.max(...scores)) : 0;
+        deals[best].click();
+        log(`神秘商人：选择${scores[best] >= 3 ? '传说交易' : scores[best] === 2 ? '史诗交易' : '第 1 个交易'}（优先高品质）`);
+      } else {
+        const leave = nvCards.find(isLeave) || m.querySelector('.actions button.btn.ghost');
+        leave?.click();
+        log('神秘商人：没有可选的交易，继续赶路');
+      }
+      return;
+    }
+    // ===== 井边的呆呆兽（nv 遭遇 scene=slowpoke，build mxua1qy7 源码实证）=====
+    //   3 张 .nv-card：叫醒它(第 1 张，缺对应属性招式时带 .off) / 在它身边等待(第 2 张) / 继续赶路(leave)。
+    //   按开关 autoSlowpoke：默认选第 1 张；第 1 张不可选（.off/不存在）就选第 2 张；都不可选才继续赶路。
+    const nvIsSlowpoke = nvCards.length > 0 && (
+      /井边的呆呆兽|Slowpoke junto al pozo|Slowpoke by the well/i.test(nvTitle) ||
+      nvCards.some((c) => /叫醒它|在它身边等待|Despertarlo|Esperar a su lado|Wake it up|Wait by its side/i.test(nvCardText(c)))
+    );
+    if (nvIsSlowpoke) {
+      if (!cfg.autoSlowpoke) return;                                             // 开关关掉：不碰这个弹窗
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
+      if (now - state.modalSeen < 700) return;
+      if (state.slowpokePicked === m) return;                                    // 已经点过，等它关
+      const opts = nvCards.filter((c) => !c.classList.contains('off') && !isLeave(c)); // 跳过不可选和「继续赶路」
+      state.slowpokePicked = m;
+      if (opts.length) {
+        const pick = opts[0];
+        pick.click();
+        const idx = nvCards.indexOf(pick);
+        log(idx === 0 ? '井边的呆呆兽：选择第 1 个（叫醒它）' : '井边的呆呆兽：第 1 个不可选，改选第 2 个（在它身边等待）');
+      } else {
+        const leave = nvCards.find(isLeave) || m.querySelector('.actions button.btn.ghost');
+        leave?.click();
+        log('井边的呆呆兽：没有可选的选项，继续赶路');
+      }
+      return;
+    }
     if (nvStyle || nvTera || nvVariant || nvRoute) {
       if (nvStyle && !cfg.autoStyle) return;                                   // 开关关掉：不碰这个弹窗
       if (nvTera && !cfg.autoTera) return;
@@ -1357,17 +1539,17 @@
     ['移动', [['autoMove', '自动走位 + 收集'], ['autoDodge', '被包围时滑铲'], ['autoJump', '自动跳跃（防卡墙）', 'F6']]],
     ['优先收集', [['getMeta', '局外资源（Bonk、线索）'], ['getMons', '捕捉虚弱的精灵'], ['freeCage', '解救笼中精灵（花钱）'],
       ['openFree', '免费精灵球'], ['getLoot', '金币 / 道具 / 经验'], ['openPaid', '付费精灵球（钱够时）']]],
-    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
-      ['useNpc', '商店/老虎机/百变怪/道场等（选第一个）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
+    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['autoTablet', '未知图腾石板：主动拾取（4 块开密室）'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
+      ['useNpc', '商店/老虎机/百变怪/道场等（道场 >100 级选最高带+拾取范围）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
     ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
     ['保命', [['flee', '残血时逃跑 + 找回血']]],
-    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
+    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：默认选第 1 个（进化）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
     ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
   ];
   const KIND_CN = { candy: '神奇糖果', chestkey: '宝箱钥匙', coin: '金币', xp: '经验', heal: '回血', magnet: '磁铁', bomb: '炸弹', repel: '喷雾',
     bonk: 'Bonk', freechest: '超级球', chest: '精灵球', cage: '笼中精灵', berry: '浆果', rock: '岩石', snorlax: '卡比兽', altar: '祭坛',
     challenge: '挑战祭坛', boss: '召唤首领', shrine: '召唤首领', portal: '传送门', cursed: '诅咒祭坛', cursedchest: '诅咒球', greed: '耿鬼祭坛', rhydon: '钻角犀兽',
-    meowth: '喵喵商店', slots: '老虎机', ditto: '百变怪', hypno: '催眠貘', porygon: '多边兽', dojo: '道场', nest: '巢穴', bill: 'Bill', fossil: '化石' };
+    meowth: '喵喵商店', slots: '老虎机', ditto: '百变怪', hypno: '催眠貘', porygon: '多边兽', dojo: '道场', nest: '巢穴', bill: 'Bill', fossil: '化石', nv: '遭遇事件' };
   const cn = (k) => KIND_CN[k] || (k?.startsWith('tm-') ? '招式学习器' : k);
 
   function panel() {
