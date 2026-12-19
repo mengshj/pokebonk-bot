@@ -33,6 +33,12 @@
     autoItem: true,       // 精灵球/道具选择时自动选
     autoBless: true,      // 祭坛祝福自动选
     autoModal: true,      // 其它“选一张卡”的弹窗卡住 3 秒后自动选第一张
+    autoStyle: true,      // 招式风格选择（精神利刃等招式到 4 级时）自动选第一个
+    autoTera: true,       // 太晶水晶选择（Cristal Tera）自动选第一个
+    autoVariant: true,    // 招式满级后的变体选择（Variante de）自动选第一个
+    autoRoute: true,      // 打完守护者后的路线之径（Caminos de la Ruta）自动选第 1 个
+    autoRelic: true,      // 裂隙遗物：优先收藏(方案)/高品质，栏位满了替换最低品质
+    sealCount: 0,         // 普通模式挑战守护者前的挑战封印（Sellos del Desafío）自动选几个：0-3
     prefer: 'farm',       // 选卡策略：farm 刷奖励 | rarity 稀有度 | moves 招式 | stats 属性
     usePlan: true,        // 方案（配置计划）里的卡和道具最优先
     autoReroll: true,     // 三张升级卡全是垃圾卡时自动重抽
@@ -84,6 +90,19 @@
     modalSeen: 0,              // 这个弹窗第一次出现的时间
     modalStep: 0,              // 处理到第几步：0 还没动 / 1 已经选过一次 / 2 正在关闭
     modalOurs: false,          // 这个弹窗是不是脚本自己互动打开的（只有自己打开的才会去关）
+    stylePicked: null,         // 已经自动选过风格的弹窗元素（同一个弹窗只点一次）
+    teraPicked: null,          // 已经自动选过太晶水晶的弹窗元素（同一个弹窗只点一次）
+    variantPicked: null,       // 已经自动选过变体的弹窗元素（同一个弹窗只点一次）
+    routePicked: null,         // 已经自动选过路线之径的弹窗元素（同一个弹窗只点一次）
+    relicEl: null,             // 当前正在处理的裂隙遗物弹窗元素
+    relicAt: 0,                // 上次操作遗物弹窗的时间（等渲染稳定）
+    relicStep: 0,              // 遗物选择进度：0 未选 / 1 已选，等替换界面 / 2 已决定
+    relicChoice: null,         // 已选遗物信息 { plan 是否收藏/方案, rarity 品质 }
+    sealStep: 0,               // 挑战封印进度：0 未选 / 1 已按回车等确认（失败再点确认按钮）
+    sealConfirmAt: 0,          // 上次按回车确认挑战封印的时间
+    riftCardStep: 0,           // 裂隙卡进度：0 未按 E / 1 已按 E 等面板消失（失败再点确认按钮）
+    riftConfirmAt: 0,          // 上次在裂隙卡里按 E 开启的时间
+    lastRiftE: 0,              // 上次在裂隙口按 E 查看裂隙的时间
     session: null,             // 最近一次脚本互动：{ kind 种类, start 时间, acted 是否已经在弹窗里选过 }
     oursGoneAt: 0,             // 上一个脚本打开的弹窗消失的时间
     exitTry: 0,                // 上次尝试关闭弹窗的时间
@@ -222,10 +241,34 @@
     }
     return best || [-p.x / cl, -p.z / cl];
   }
-  function steer(run, info) {                    // 计算这一帧想走的方向，返回世界坐标里的单位向量 [x, z]，或 null（不动）
+  function steer(run, input, info) {            // 计算这一帧想走的方向，返回世界坐标里的单位向量 [x, z]，或 null（不动）
     const p = run.player?.pos;                   // 玩家位置（地面是 x-z 平面）
     const en = run.enemies;                      // 敌人池：一组按下标对齐的数组（x[i]、z[i]、alive[i]…）
     if (!p || !en) return null;                  // 还没加载好就不动
+    // ===== 2026-12-19 新裂隙机制（build mxtfzndz 源码实证）=====
+    //   openOnMap() 直接在当前地图 startField()（field.tear，不再进入独立裂隙地图）：
+    //   波次刷在玩家周围（spawnWave 用 player.pos），Alpha 落在撕裂口（玩家离口 >40 米则落在玩家附近），
+    //   field.phase = waves → alpha-in → alpha → won / failed；打完/失败才 endField。
+    //   新机制不困住玩家：打开裂隙后照常按普通地图目标走，波次怪当成普通战斗目标顺路打（不守裂隙口），
+    //   只有限时的裂隙 Alpha 出现时优先去杀；祭坛/宝箱/商店等普通互动不受影响。
+    const rfNow = cfg.rifts !== false ? run.rifts : null;
+    let riftField = null;
+    try {
+      const f0 = rfNow?.field, i0 = rfNow?.inside;
+      const activePhase = (x) => x && (x.phase === 'waves' || x.phase === 'alpha-in' || x.phase === 'alpha');
+      if (activePhase(f0)) riftField = f0;
+      else if (activePhase(i0)) riftField = i0;
+    } catch {}
+    const riftActive = !!riftField;
+    const riftMobs = new Set();                  // 大地图裂隙波次/护卫怪的下标（只认 field.mobs 登记，不误伤普通野怪）
+    if (riftActive) {
+      const mobs = riftField.mobs || [];
+      for (let k = 0; k + 1 < mobs.length; k += 2) {
+        const i = mobs[k], g = mobs[k + 1];
+        if (i >= 0 && i < en.n && en.alive?.[i] && !(en.dying?.[i] > 0) && !(en.charm?.[i] > 0) &&
+            (g == null || !en.gen || en.gen[i] === g)) riftMobs.add(i);
+      }
+    }
     const cap = run.capture;                     // 捕捉流程：fight/roaming（要先打虚弱）→ weakened（能扔球）
     const capIdx = cap?.state === 'weakened' ? cap.index : -1;                       // 已经虚弱、可以扔球的
     let capFight = cap && (cap.state === 'fight' || cap.state === 'roaming') ? cap.index : -1; // 要先打到虚弱的
@@ -258,9 +301,11 @@
       if (i === capIdx || i === amigoIdx) continue; // 要扔球的那只不躲
       // 要击杀的宝可梦（游戏给敌人打的标记）：捕捉目标 128、闪光 2048、宝藏怪 16384、精英 1 / 头目 2 / 图腾 4096
       const f = en.flags?.[i] || 0;
-      if (cfg.hunt) {
-        if (i === capFight) hunts.push([i, 9.5, '打虚弱再抓', 5]);
-        else if (i === bossIdx) hunts.push([i, 6, '打首领', 11]); // 首领伤害高，离远点打
+      if (cfg.hunt && i === capFight) hunts.push([i, 9.5, '打虚弱再抓', 5]);
+      else if (riftMobs.has(i)) {                // 裂隙波次怪：中等偏高权重，顺路打（不压过附近的普通地图目标）
+        if (cfg.fight || cfg.hunt) hunts.push([i, Math.max(0, cfg.fightW) + 2, '裂隙波次怪', cfg.fightDist]);
+      } else if (cfg.hunt) {
+        if (i === bossIdx) hunts.push([i, 6, '打首领', 11]); // 首领伤害高，离远点打
         else if (f & 2048) hunts.push([i, 16, '闪光宝可梦', 5]);
         else if (f & 16384) hunts.push([i, 8, '宝藏宝可梦', 5]);
         else if (f & 2) hunts.push([i, cfg.fightW + 0.5, teamFull(run) ? '打头目（队伍满了，只拿奖励）' : '打头目（打倒扔友友球）', 6]); // 头目：和打怪同一档（略高一点点）
@@ -445,14 +490,21 @@
     //   30 秒 life 过期自动关闭）；nearEntrance() = 距 entrance < 3.4 米且 !busy；按 E → inspect() →
     //   弃牌卡（state=modal，选 0 = options[0]）→ openOnMap → startField 在当前地图开场。
     //   导航优先级低于 boss / 抓怪：boss 在场先打 boss。
-    if (state.wantRift && bossIdx < 0 && !capturing) {
+    if (state.wantRift && bossIdx < 0 && !capturing && !riftActive) {
       const rw = state.wantRift;
       const d = Math.hypot(rw.x - p.x, rw.z - p.z);
-      if (d < 2.6) {
-        // 走进触发圈（游戏判定半径 3.4 米，提前一点按保险）：按 E 打开弃牌卡
-        input.pressed.add('KeyE'); state.wantRift = null;
-        state.target = '裂隙口交互';
-        log('到达裂隙口，按 E 看弃牌卡');
+      if (d < 2.8) {
+        // 走近裂隙口（游戏提示 [E] Ver la grieta）：先按 E 查看裂隙，打开裂隙卡面板。
+        // 同时直接调 rf.inspect() 兜底：避免按键时序错过；面板打开后由 handleModal 等面板出现再按 E 开场。
+        const nowS = performance.now();
+        if (nowS - (state.lastRiftE || 0) > 300) {
+          input.pressed.add('KeyE');
+          state.lastRiftE = nowS;
+          try { if (run.state === 'play' && typeof run.rifts?.inspect === 'function') run.rifts.inspect(); } catch {}
+          if (!state.riftELogAt || nowS - state.riftELogAt > 1000) { state.riftELogAt = nowS; log('到达裂隙口，按 E 查看裂隙'); }
+        }
+        state.wantRift = null;
+        state.target = '裂隙口交互（按 E 查看）';
       } else if (d > 22 && performance.now() - (state.riftGiveUpAt || 0) > 8000) {
         state.wantRift = null;  // 太远（口 30s 寿命内跑不到/已被消费）→ 放弃，8 秒冷却防刷屏
         state.riftGiveUpAt = now;
@@ -471,6 +523,18 @@
       else if (amigoIdx >= 0) forced = { x: en.x[amigoIdx], z: en.z[amigoIdx], label: '抓宝可梦：扔友友球', keep: 0 };
       else if (capFight >= 0) forced = { x: en.x[capFight], z: en.z[capFight], label: '抓宝可梦：打虚弱', keep: 2.5, noOrbit: true };
       else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: '抓宝可梦：打倒头目（友友球）', keep: 6 };
+    }
+    // ===== 大地图裂隙：Alpha 限时，出现时优先击杀；波次怪已在 hunts 里按普通目标顺路打 =====
+    if (riftActive && !capturing && bossIdx < 0) {
+      const aliveIdx = (i) => i >= 0 && i < en.n && en.alive?.[i] && !(en.dying?.[i] > 0) && !(en.charm?.[i] > 0);
+      const sameGen = (i, g) => g == null || !en.gen || en.gen[i] === g;
+      const fa = riftField.alpha;
+      let faAlive = false;
+      if (fa && fa.i != null && aliveIdx(fa.i) && sameGen(fa.i, fa.gen)) {
+        faAlive = true;
+        try { if (typeof run.minibosses?.alive === 'function' && !run.minibosses.alive(fa)) faAlive = false; } catch {}
+      }
+      if (faAlive) forced = { x: en.x[fa.i], z: en.z[fa.i], label: '裂隙 Alpha', keep: hurt ? 9 : 7 };
     }
     const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // 锁定要削弱的宝可梦（攻击集中打它）
@@ -517,7 +581,6 @@
         }
       }
     }
-
     state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // 给下一帧做“目标粘性”
     let gx = 0, gz = 0;                          // 目标吸引力
     state.target = best ? best.label : '';
@@ -565,6 +628,25 @@
 
   // ==================== 每帧 ====================
   // 由游戏的玩家更新函数调用（条件断点，永不真正暂停）。run = 对局，input = 输入。
+  // 投球方法名随游戏 build 变（0.11.5 是 $303d3r，新 build mxtfzndz 是 $1u79rhc）。
+  // 候选名找不到时按源码特征动态定位：方法体里有 canThrow() 且会进入 throwing 状态的就是投球方法。
+  function throwMethod(obj) {
+    if (!obj) return null;
+    for (const k of ['$303d3r', '$1u79rhc', 'throwBall']) {
+      try { if (typeof obj[k] === 'function') return obj[k]; } catch {}
+    }
+    try {
+      for (const k of Object.getOwnPropertyNames(Object.getPrototypeOf(obj) || {})) {
+        if (k === 'constructor' || k === 'canThrow') continue;
+        const fn = obj[k];
+        if (typeof fn !== 'function') continue;
+        const src = Function.prototype.toString.call(fn);
+        if (src.includes('canThrow') && src.includes('throwing')) return fn;
+      }
+    } catch {}
+    return null;
+  }
+
   function frame(run, input) {
     try {
       const now = performance.now();
@@ -586,38 +668,53 @@
       if (run.state !== 'play' || run.player?.dead) return;  // 暂停/死亡中不操作
 
       const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false };
-      let dir = steer(run, info);                // 算方向，同时统计周围情况（自动走位关了也要统计，终极技要用）
+      let dir = steer(run, input, info);         // 算方向，同时统计周围情况（自动走位关了也要统计，终极技要用）
 
-      // --- 裂隙自动化（2026-12-05 适配 0.11.5：use→撕裂口 entrance→走近按 E→弃牌卡→当场开场）---
-      // 机制变化（0.11.5 build mx9dj4qd buildplan.js 源码实证）：
-      //   0.11.1：use(fused) 直接 openField()→startField() 当场开场。
-      //   0.11.5：use(fused) → spotAhead()（玩家前方 8 米找平地）→ openTear() → buildEntrance()
-      //           生成 entrance={x,z,tier,type,life:30,options,alphaIds,fused}（撕裂口立在地图上）；
-      //           30 秒 life 倒计时，过期自动 closeEntrance("La grieta se ha cerrado sin ti")；
-      //           玩家 3.4 米内（nearEntrance）HUD 显示 entranceLabel → 按 E → inspect() →
-      //           弃牌卡 riftCard（state=modal，mythic 缝多选项，普通缝直接选项卡）→
-      //           openOnMap() → closeEntrance + startField **当前地图**开场（waves+alpha）。
-      //           openField() 仍存在但主线无调用者（只有 teamRifts 协作走 startField）。
-      // bot 策略（两段式）：
-      //   ① 没场、没口、没场内、有香 → rf.use(wantFused) 开撕裂口 → state.wantRift={x,z} 导航。
-      //   ② 走近后按 E（steer 里 wantRift 分支）→ 弃牌卡出来由 modal 处理选 0（options[0]）开场。
-      //   ③ entrance 已被消费/过期 → rf.entrance 为 null → 下一轮重新开缝。
-      //   20 秒冷却、boss 战/圣地/4阶段跳过照旧（游戏 useBlock/fieldBlock 也会挡）。
+      // --- 裂隙自动化（2026-12-19 适配大地图裂隙场：use→撕裂口 entrance→走近按 E→弃牌卡→openOnMap→startField 当场开场）---
+      // 机制（build mxtfzndz buildplan.js 源码实证）：
+      //   use(fused) → spotAhead() → openTear() → buildEntrance() 生成撕裂口 entrance（30 秒寿命）；
+      //   玩家 3.4 米内按 E → inspect() → 弃牌卡 rc-modal → openOnMap() → startField(当前地图)：
+      //   不再进入独立裂隙地图；field={tear, phase:'waves', waves, ...}，波次围绕玩家刷（spawnWave），
+      //   Alpha 落在撕裂口（玩家离口 >40 米则落在玩家附近）；phase: waves→alpha-in→alpha→won/failed，
+      //   打完才 endField。waves 阶段 wave>=1 且 waveAge>=minGap 时可 rf.callWaveNow() 提前叫下一波。
+      // bot 策略：
+      //   ① 没场、没口、有香 → rf.use(wantFused) 开撕裂口 → state.wantRift 导航过去按 E。
+      //   ② 弃牌卡由 handleModal 点 .rc-go 当场开场（普通缝 .rc-opt 是展示 div，只认可点 button.rc-opt）。
+      //   ③ 开场后不守在撕裂口：steer 照常按普通地图目标走，波次怪按普通战斗目标顺路打、Alpha 出现才优先；
+      //      这里负责清完当前波次后提前叫下一波，并阻止再开新缝（裂隙未结束不能开新缝）。
+      //   ④ entrance 已被消费/过期 → rf.entrance 为 null → 20 秒冷却后可重新开缝。
       const rf = run.rifts;
-      // 2026-12-04 收益优化：boss 召唤窗口（stageTime≥360 且 boss 未出）裂隙让位给 boss。
-      //   实证：裂隙场开着时 bot 一直待在场里刷怪，走不到 70 米外的 boss 召唤点 → 打不到 boss → 收益从 1334 掉到 453 沙/局。
-      //   boss 沙/局是无 boss 的 2.5~4 倍，所以召唤窗口内优先 boss：不开新缝、不把 target 覆盖成"裂隙场战斗中"。
+      // 2026-12-04 收益优化：boss 召唤窗口（stageTime≥360 且 boss 未出）不主动开新裂隙（先打 boss）；
+      //   已经打开的裂隙场不会困住玩家，继续按普通目标走、顺手清场即可。
       const bossWindow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
       if (cfg.rifts !== false && rf && run.state === 'play') {
-        const field = rf.field;
-        const inField = !!(field && field.phase);   // 裂隙场正在当前地图进行（waves/alpha 阶段）
+        const field = rf.field, insMap = rf.inside;
+        const cur = field && field.phase ? field : insMap && insMap.phase ? insMap : null; // 大地图裂隙 or 旧独立地图
+        const inField = !!cur;
+        const activeField = !!cur && (cur.phase === 'waves' || cur.phase === 'alpha-in' || cur.phase === 'alpha');
         if (inField) {
-          // 场已在当前地图刷怪：不重复开缝；头目由下面 en/alpha 逻辑当普通头目打，无需导航
-          //   boss 窗口内不覆盖 target（让 steer 算出的 boss 召唤导航保留）
-          if (!bossWindow) state.target = (state.target === 'boss' || state.target === '裂隙头目') ? state.target : '裂隙场战斗中';
+          // 不覆盖 steer 选的普通地图目标，只在它没设（如残血逃跑）时补个标签
+          if (activeField && !state.target) state.target = '裂隙场战斗中';
           state.wantRift = null;
+          // 大地图裂隙：清完当前波次后立刻叫下一波（游戏内按 E 也是 rf.callWaveNow()），加快清场；
+          //   还有活着的裂隙波次怪时先不叫，避免把两波叠在一起。
+          if (activeField && cur.phase === 'waves' && cur.tear && now - (state.lastCallWave || 0) > 800) {
+            try {
+              const em = run.enemies, fmobs = cur.mobs || [];
+              let aliveMobs = 0;
+              for (let k = 0; k + 1 < fmobs.length; k += 2) {
+                const mi = fmobs[k];
+                if (em?.alive?.[mi] && !(em.dying?.[mi] > 0) && !(em.charm?.[mi] > 0)) aliveMobs++;
+              }
+              if (aliveMobs === 0 && typeof rf.canCallWave === 'function' && rf.canCallWave()) {
+                state.lastCallWave = now;
+                if (typeof rf.callWaveNow === 'function') rf.callWaveNow();
+                log('裂隙：提前召唤下一波');
+              }
+            } catch {}
+          }
         } else if (rf.entrance) {
-          // 0.11.5 两段式：撕裂口已在地图上 → 导航过去按 E（steer 里 wantRift 分支处理）
+          // 撕裂口已在地图上 → 导航过去按 E（steer 里 wantRift 分支处理）
           //   boss 窗口内不开新缝但已有口还是要去开（口 30 秒就过期，浪费 1 香）
           if (!state.wantRift) state.wantRift = { x: rf.entrance.x, z: rf.entrance.z, at: now };
           if (!bossWindow) state.target = (state.target === 'boss' || state.target === '裂隙头目') ? state.target : '走向裂隙口';
@@ -628,7 +725,7 @@
             // canFuse 是 getter 且新版依赖 fuseOn 内部状态（读取可能抛错）→ 直接用香数 ≥3 判断融合
             const wantFused = incense >= 3;
             try {
-              rf.use(wantFused);          // 0.11.5：use() 只开撕裂口（entrance），走近按 E 才开场
+              rf.use(wantFused);          // use() 只开撕裂口（entrance），走近按 E 才开场
               state.lastRift = now;
               // use 成功后 entrance 立即在位（同帧 buildEntrance）→ 直接拿到坐标交给导航
               if (rf.entrance) state.wantRift = { x: rf.entrance.x, z: rf.entrance.z, at: now };
@@ -669,13 +766,14 @@
 
       // --- 捕捉精灵：虚弱的精灵在 9 米内就扔球 ---
       // 2026-12-04 修复：0.11.1 里投掷方法从 throwBall 改成了混淆名 $303d3r（游戏内 t.hit('KeyE')&&capture.$303d3r()）。
-      //   直接调 $303d3r 最稳（不依赖按键时序）；找不到时退回 KeyE 让游戏自己处理；两者都没有才记日志暴露版本问题。
+      // 2026-12-19 修复：新 build mxtfzndz 又把方法名改成 $1u79rhc；KeyE 兜底因按键时序不生效 → 自动投球失效。
+      //   现在用 throwMethod 按候选名 + 源码特征动态定位，混淆名再变也能投；真找不到才退回 KeyE。
       const cap = run.capture;
       if (cfg.getMons && cap?.state === 'weakened' && now - state.lastThrow > 1000) {
         try {
           if (cap.canThrow()) {
             state.lastThrow = now;
-            const fn = cap.$303d3r || cap.throwBall;
+            const fn = throwMethod(cap);
             if (typeof fn === 'function') { fn.call(cap); log('扔精灵球捕捉'); }
             else { input.pressed.add('KeyE'); log('扔精灵球（KeyE）'); }
           }
@@ -685,7 +783,7 @@
         try {
           if (run.allies.canThrow()) {
             state.lastThrow = now;
-            const fn = run.allies.$303d3r || run.allies.throwBall;
+            const fn = throwMethod(run.allies);
             if (typeof fn === 'function') { fn.call(run.allies); log('扔友友球'); }
             else { input.pressed.add('KeyE'); log('扔友友球（KeyE）'); }
           }
@@ -908,17 +1006,158 @@
     //   这是脚本自己开的缝（wantRift 流程），必须立刻开（口 30 秒就过期）：
     //   mythic → 选第一个 .rc-opt（options[0]）→ 点 .rc-go；普通缝直接点 .rc-go。
     //   "Ahora no"（Esc）永远不点——点了缝就白开了（香已扣）。
+    //   玩家靠近裂隙口出现 [E] 查看裂隙提示 → 先按 E 查看 → 等裂隙卡面板出现 → 再按 E 开启裂隙。
+    //   第一次按 E 在 steer 里做（同时 direct inspect 兜底）；面板出现后在这里等 700ms 再合成按 E，
+    //   若合成 E 没生效，450ms 后兜底点击 .rc-go 按钮开场。
     if (m.classList.contains('rc-modal')) {
-      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
-      if (now - state.modalSeen < 700) return;                     // 等渲染稳定
-      const opt = m.querySelector('.rc-opt');
-      if (opt && !opt.classList.contains('on')) { opt.click(); log('裂隙卡：选第 1 个词缀'); return; }
-      const go = m.querySelector('.rc-go');
-      if (go && !go.disabled) { go.click(); log('裂隙卡：当场开场'); }
+      if (state.modalEl !== m) {
+        state.modalEl = m; state.modalSeen = now;
+        state.riftCardStep = 0; state.riftConfirmAt = 0;
+        return;
+      }
+      if (now - state.modalSeen < 700) return;                     // 等渲染稳定 + 游戏 350ms 按键锁
+      // 2026-12-19 修复：普通裂隙的 .rc-opt 是纯展示 div（无 onclick、无 .on），
+      //   旧逻辑反复点它导致永远走不到确认。只有可点的 button.rc-opt 才需要先选（多选项裂隙）。
+      const opt = m.querySelector('button.rc-opt');
+      if (opt && !opt.classList.contains('on')) {
+        opt.click(); log('裂隙卡：选第 1 个词缀');
+        state.modalSeen = now;                                     // 选完再等一轮，再按 E 开启
+        return;
+      }
+      if (state.riftCardStep === 0) {
+        state.riftCardStep = 1; state.riftConfirmAt = now;
+        log('裂隙卡：按 E 开启裂隙');
+        try {
+          const ev = new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', keyCode: 69, which: 69, bubbles: true, cancelable: true });
+          window.dispatchEvent(ev);
+        } catch {}
+        return;
+      }
+      if (state.riftCardStep === 1 && now - state.riftConfirmAt > 450) {  // 合成 E 没生效 → 兜底点确认按钮
+        state.riftCardStep = 2;
+        const go = m.querySelector('.rc-go');
+        if (go && !go.disabled) { go.click(); log('裂隙卡：点确认按钮开场'); }
+      }
+      return;
+    }
+    // ===== 挑战封印（普通模式挑战守护者前弹出：Sellos del Desafío）=====
+    //   源码实证（showSeals build mxtfzndz）：.seal-modal 里 .seal-cards button.card.seal 是 0-3 个可选封印，
+    //   点卡片只是切换 .on（添加/取消选择），不会关闭弹窗；选好后必须按回车确认（或点红色「Despertar ...」按钮）。
+    //   这里按面板设置 sealCount（0-3）点选对应数量，校验实际选中的卡片数量一致后再模拟按回车确认；
+    //   450ms 后弹窗还开着就兜底点红色确认按钮（按按钮 class 找，不依赖西语文字，切中文/英文也能用）。
+    if (m.classList.contains('seal-modal')) {
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; state.sealStep = 0; state.sealConfirmAt = 0; return; }
+      if (now - state.modalSeen < 700) return;                  // 等渲染 + 游戏 350ms 监听/600ms 按键锁
+      if (state.sealStep === 0) {
+        const want = Math.max(0, Math.min(3, Math.floor(+cfg.sealCount || 0)));
+        const cards = [...m.querySelectorAll('.seal-cards button.card.seal')];
+        const target = Math.min(want, cards.length);
+        for (let i = 0; i < cards.length; i++) {
+          const on = cards[i].classList.contains('on');
+          if ((i < target) !== on) cards[i].click();            // 点成恰好 target 个（0 = 一个都不选）
+        }
+        const picked = cards.filter((c) => c.classList.contains('on')).length;
+        if (picked !== target) return;                          // 点击未生效时下个周期重试，避免确认错数量
+        state.sealStep = 1; state.sealConfirmAt = now;
+        log(`挑战封印：选 ${picked} 个，按回车确认`);
+        try {
+          const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
+          window.dispatchEvent(ev);
+        } catch {}
+        return;
+      }
+      if (state.sealStep === 1 && now - state.sealConfirmAt > 450) {  // 回车没生效（如浏览器合成事件被拦）→ 点确认按钮
+        state.sealStep = 2;
+        const go = m.querySelector('.actions button.btn.red.big');
+        if (go) { go.click(); log('挑战封印：点确认按钮'); }
+      }
       return;
     }
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // 灰掉的（买不起/已满）不点
     const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
+    // ===== 招式风格 / 太晶水晶 / 招式变体 / 路线之径（nv-cards 卡片弹窗，共用 dM 渲染）=====
+    //   源码实证（build mxtfzndz）：卡片 .rl-card.r2.nv-card，标题 .rl-title；游戏会按语言翻译标题：
+    //   风格：ES “Estilo de {招式}” / EN “{招式} Style” / ZH “{招式}的风格”（两张卡，无取消按钮，卡片角标相同）；
+    //   太晶：ES “Cristal Tera” / EN “Tera Crystal” / ZH “太晶水晶”；变体：ES “Variante de {招式}” / EN “{招式} Variant” / ZH “{招式}的变体”；
+    //   路线：ES “Caminos de la Ruta” / EN “Route Paths” / ZH “路线之径”。
+    //   风格兜底按结构识别：2 张卡、无取消按钮、两张卡角标文字相同。
+    //   各自有开关，打开时自动选第一张（风格默认就是敏捷风格）。
+    const nvCards = [...m.querySelectorAll('.nv-card')].filter(visible);
+    const nvTitle = m.querySelector('.rl-title')?.textContent || '';
+    const nvWrapEl = m.querySelector('.rl-wrap.nv-wrap');
+    const nvHasCancel = !!(nvWrapEl && nvWrapEl.querySelector('.actions'));
+    const nvTags = nvCards.map((c) => (c.querySelector ? (c.querySelector('.rl-rar')?.textContent || '').trim() : ''));
+    const nvSameTag2 = nvCards.length === 2 && !!nvTags[0] && nvTags[0] === nvTags[1];
+    const nvStyle = nvCards.length > 0 && (/Estilo de|\bStyle\b|的风格/i.test(nvTitle) || (nvSameTag2 && !nvHasCancel));
+    const nvTera = nvCards.length > 0 && (/Cristal Tera|Tera Crystal|太晶水晶/i.test(nvTitle) ||
+      (nvHasCancel && nvCards.every((c, i) => /^\d+\s*(?:s|秒)$/i.test(nvTags[i] || ''))));
+    const nvZoneCards = nvCards.length === 2 && nvCards.every((c, i) => /^(?:Zona|Zone|区域|區域|ゾーン|구역)\s*\d+/i.test(nvTags[i] || ''));
+    const nvVariant = nvCards.length > 0 && /Variante de|的变体|\bVariant\b/i.test(nvTitle);
+    const nvRoute = nvCards.length > 0 && (/Caminos de la Ruta|路线之径|路線之徑|Route Paths/i.test(nvTitle) ||
+      (nvHasCancel && nvZoneCards));
+    if (nvStyle || nvTera || nvVariant || nvRoute) {
+      if (nvStyle && !cfg.autoStyle) return;                                   // 开关关掉：不碰这个弹窗
+      if (nvTera && !cfg.autoTera) return;
+      if (nvVariant && !cfg.autoVariant) return;
+      if (nvRoute && !cfg.autoRoute) return;
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
+      if (now - state.modalSeen < 700) return;
+      const picked = nvStyle ? state.stylePicked : nvTera ? state.teraPicked : nvVariant ? state.variantPicked : state.routePicked;
+      if (picked === m) return;                                                // 已经点过，等它关
+      if (nvStyle) state.stylePicked = m; else if (nvTera) state.teraPicked = m; else if (nvVariant) state.variantPicked = m; else state.routePicked = m;
+      const pickCard = nvRoute ? nvCards.find((c) => !c.classList.contains('off')) : nvCards[0]; // 路线之径跳过不可选项
+      if (!pickCard) return;
+      pickCard.click();
+      log(nvStyle ? '招式风格：自动选第一个（敏捷风格）' : nvTera ? '太晶水晶：自动选第一个属性' : nvVariant ? '招式变体：自动选第一个变体' : '路线之径：自动选第 1 个');
+      return;
+    }
+    // ===== 裂隙遗物选择（g_ / Reliquias de la grieta / Botín del jefe）=====
+    //   选项卡 .rl-cards .rl-card.r0~r4（r4 最高）；收藏/方案里的遗物带 .rl-plan。
+    //   1) 选：优先 .rl-plan（收藏/方案），同类里取品质最高；否则取品质最高。
+    //   2) 栏位满（3 个）时点完选项会进入替换界面，已有遗物变成 .rl-card.rl-swap：
+    //      挑品质最低的换掉；若新遗物既非收藏/方案、品质又不高于最低，则点“Quedarme con las mías”放弃。
+    const rlWrap = m.querySelector('.rl-wrap:not(.nv-wrap)');
+    if (rlWrap && rlWrap.querySelector('.rl-cards')) {
+      if (!cfg.autoRelic) return;                                              // 开关关掉：不碰这个弹窗
+      if (state.relicEl !== m) { state.relicEl = m; state.relicAt = now; state.relicStep = 0; state.relicChoice = null; return; }
+      if (now - state.relicAt < 450) return;                                   // 等渲染稳定
+      const rlTier = (el) => { const mt = /\br([0-4])\b/.exec(el.className || ''); return mt ? +mt[1] : -1; };
+      const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
+      if (swaps.length) {                                                      // 替换阶段：已有遗物
+        if (state.relicStep !== 1) return;
+        state.relicStep = 2; state.relicAt = now;
+        let worst = swaps[0], wt = rlTier(worst);
+        for (let i = 1; i < swaps.length; i++) { const t = rlTier(swaps[i]); if (t < wt) { worst = swaps[i]; wt = t; } }
+        const ch = state.relicChoice || { plan: false, rarity: -1 };
+        if (!ch.plan && ch.rarity <= wt) {                                     // 新的不更好：不换，避免降级
+          const skip = [...rlWrap.querySelectorAll('.actions button.btn.ghost')].reverse().find((b) => /Quedarme|No llevarme/i.test(b.textContent || ''))
+            || [...rlWrap.querySelectorAll('.actions button.btn.ghost')].pop();
+          skip?.click();
+          log(`裂隙遗物：新的 r${ch.rarity} 不高于最低 r${wt}，放弃替换`);
+          return;
+        }
+        worst.click();
+        log(`裂隙遗物：栏位已满，用 r${ch.rarity} 替换最低品质 r${wt}`);
+        return;
+      }
+      if (state.relicStep === 0) {                                             // 选择阶段：选最优的一份
+        const cards = [...rlWrap.querySelectorAll('.rl-cards .rl-card')];
+        let best = null, bestScore = -Infinity, bestTier = -1, bestPlan = false;
+        for (const card of cards) {
+          const tier = rlTier(card), plan = card.classList.contains('rl-plan');
+          const score = (plan ? 100 : 0) + tier;                               // 收藏/方案优先，其次品质
+          if (score > bestScore) { best = card; bestScore = score; bestTier = tier; bestPlan = plan; }
+        }
+        if (best) {
+          state.relicStep = 1; state.relicAt = now;
+          state.relicChoice = { plan: bestPlan, rarity: bestTier };
+          best.click();
+          log(`裂隙遗物：选择${bestPlan ? '收藏/方案' : '最高品质'} r${bestTier}`);
+        }
+        return;
+      }
+      return;
+    }
     // 单件道具（免费球/超级球开出来的）：“拿取”（绿色大按钮）+“出售”。直接拿，绝不出售
     const take = !isSlots && !m.querySelector('.cards') && m.querySelector('.actions button.btn.green.big');
     if (take) {
@@ -1122,7 +1361,7 @@
       ['useNpc', '商店/老虎机/百变怪/道场等（选第一个）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
     ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
     ['保命', [['flee', '残血时逃跑 + 找回血']]],
-    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
+    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
     ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
   ];
   const KIND_CN = { candy: '神奇糖果', chestkey: '宝箱钥匙', coin: '金币', xp: '经验', heal: '回血', magnet: '磁铁', bomb: '炸弹', repel: '喷雾',
@@ -1175,6 +1414,7 @@
           <label class="row">血量低于 % 开始逃跑 <input type="number" id="pb-flee" min="5" max="90"></label>
           <label class="row">重抽留几次不用 <input type="number" id="pb-kr" min="0" max="20"></label>
           <label class="row">放逐留几次不用 <input type="number" id="pb-kb" min="0" max="20"></label>
+          <label class="row">挑战封印选几个（0-3） <input type="number" id="pb-sealn" min="0" max="3"></label>
           <label class="row">看门狗：卡住几分钟重开 <input type="number" id="pb-wd" min="1" max="30"></label>
           <label class="row">跳跃方式 <select id="pb-jump">
             <option value="always">一直跳</option><option value="stuck">只在卡住时跳</option></select></label>
@@ -1210,13 +1450,14 @@
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // 终极技门槛
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
-      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), sealIn = num('pb-sealn', 'sealCount', 0, 3, 0),
+      wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // 记住是自己改过的 // 数字设置：超出范围自动夹回去
     function sync() {                            // 把设置同步到界面
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; sealIn.value = Math.max(0, Math.min(3, Math.floor(+cfg.sealCount || 0))); wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
     }
