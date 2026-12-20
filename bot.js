@@ -43,6 +43,7 @@
     autoMerchant: true,   // 神秘商人（nv 遭遇 rocket）：主动前往，优先选高品质道具（传说交易 > 史诗交易）
     autoTablet: true,     // 未知图腾石板（nv 遭遇 tab）：主动前往拾取（每块给一个宝珠，集齐 4 块开未知图腾密室）
     autoSlowpoke: true,   // 井边的呆呆兽（nv 遭遇 slowpoke）：主动前往，默认选第 1 个，不可选则选第 2 个
+    autoDelibird: true,   // 信使鸟的快递（nv 遭遇 delibird）：主动前往，弹窗自动点「打开礼物」领宝珠/金币
     sealCount: 0,         // 普通模式挑战守护者前的挑战封印（Sellos del Desafío）自动选几个：0-3
     prefer: 'farm',       // 选卡策略：farm 刷奖励 | rarity 稀有度 | moves 招式 | stats 属性
     usePlan: true,        // 方案（配置计划）里的卡和道具最优先
@@ -111,6 +112,7 @@
     routePicked: null,         // 已经自动选过路线之径的弹窗元素（同一个弹窗只点一次）
     merchantPicked: null,      // 已经自动选过神秘商人交易的弹窗元素（同一个弹窗只点一次）
     slowpokePicked: null,      // 已经自动选过井边的呆呆兽的弹窗元素（同一个弹窗只点一次）
+    delibirdPicked: null,      // 已经自动领过信使鸟快递的弹窗元素（同一个弹窗只点一次）
     dojoEl: null,              // 当前正在处理的道场弹窗元素
     dojoAt: 0,                 // 上次操作道场弹窗的时间（等渲染/重绘）
     dojoStep: 0,               // 道场进度：0 未选挑战 / 1 已选挑战等选祝福 / 2 已选祝福待确认 / 3 已确认
@@ -211,7 +213,11 @@
   const isTablet = (o) => o?.kind === 'nv' && o.data?.nv === 'tab';
   const isSlowpoke = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'slowpoke';
   const isTera = (o) => o?.kind === 'nv' && o.data?.nv === 'tera';
-  const nvLabel = (o) => isMerchant(o) ? '神秘商人' : isSlowpoke(o) ? '井边的呆呆兽' : isTablet(o) ? '未知图腾石板' : isTera(o) ? '太晶水晶' : o.kind;
+  // 信使鸟的快递（build mxvoz5gb 源码实证）：placeEncounter → addNovel 225，data={nv:'enc', scene:'delibird'}，
+  //   按 E 弹 nv-cards：1 张「打开礼物/Abrir el regalo/Open the gift」+ 取消「继续赶路」；act → novel.giveOrb()
+  //   （宝珠槽 <2 给随机战斗宝珠，满了给 Pokédólares），随后 used=true。
+  const isDelibird = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'delibird';
+  const nvLabel = (o) => isMerchant(o) ? '神秘商人' : isSlowpoke(o) ? '井边的呆呆兽' : isDelibird(o) ? '信使鸟的快递' : isTablet(o) ? '未知图腾石板' : isTera(o) ? '太晶水晶' : o.kind;
   function objectWeight(run, o) {                // 地图互动物的权重（0 = 不碰）
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // 已经用过的跳过（传送门除外）
     const seen = state.visited.get(o);                        // 脚本互动过的：NPC 类这一区不再去；传送门 20 秒后再试；
@@ -236,8 +242,8 @@
       case 'altar': return cfg.useMisc && !o.data?.sealed && (!isPurple(o) || purpleOk(run)) && !((state.altarBan.get(o) || 0) > performance.now()) ? 15 : 0;              // 祝福祭坛：站进圈里充能
       case 'challenge': return cfg.useMisc && hp > 0.5 && (run.player.level || 0) >= 30 ? 15 : 0; // 挑战：30 级以后才去                 // 挑战祭坛：打赢一波给超级球（血量够才去）
       case 'cursed': case 'cursedchest': return cfg.risky && hp > 0.5 ? 15 : 0;  // 诅咒祭坛 / 诅咒球
-      case 'greed': return 0;                                                   // 紫色耿鬼祭坛：不开
-      case 'rhydon': return cfg.risky && hp > 0.6 ? 14 : 0;                      // 钻角犀兽
+      case 'greed': return cfg.risky && hp > 0.5 ? 15 : 0;                      // 耿鬼祭坛（Gengar acepta tu desafío：+20% 难度 换 +25% XP/金币）；build mxvoz5gb 实证：E 互动 → used=true
+      case 'rhydon': return cfg.risky && !run.bossSpawned && (run.roars || 0) < 3 && hp > 0.6 ? 14 : 0; // 钻角犀兽：首领还没召唤、还没开满 3 层才去
       case 'boss': case 'shrine':                                               // 召唤首领
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
       case 'portal':                                                            // 传送门
@@ -253,6 +259,7 @@
       case 'hypno': return cfg.useNpc ? 6 : 0;                                  // 催眠貘：打开后直接点“完成”，不忘招式
       case 'nv': return isMerchant(o) ? (cfg.autoMerchant ? 16 : 0)              // 神秘商人：主动前往（史诗/传说道具交易）
         : isSlowpoke(o) ? (cfg.autoSlowpoke ? 16 : 0)                            // 井边的呆呆兽：主动前往（默认选第 1 个，不可选则选第 2 个）
+        : isDelibird(o) ? (cfg.autoDelibird ? 16 : 0)                            // 信使鸟的快递：主动前往（打开礼物领宝珠/金币）
         : isTablet(o) ? (cfg.autoTablet ? 16 : 0)                                // 未知图腾石板：主动拾取
         : isTera(o) ? (cfg.autoTera ? 14 : 0)                                    // 太晶水晶：主动前往按 E 交互（弹窗按 autoTera 选第 1 个属性）
         : 0;                                                                     // 其它 nv 不碰
@@ -655,9 +662,9 @@
       wander += (Math.random() - 0.5) * 0.1;
       gx = Math.cos(wander) * 0.5; gz = Math.sin(wander) * 0.5;
     }
-    // 金色、紫色祭坛的圈别踩进去（站在圈里游戏就会开始充能）
+    // 金色、紫色祭坛的圈别踩进去（站在圈里游戏就会开始充能）；耿鬼祭坛是按 E 的一次性互动，不在此列
     if (!purpleOk(run)) for (const o of run.interactables?.list || []) {
-      if (!isPurple(o) || o.used) continue;
+      if (!isPurple(o) || o.kind === 'greed' || o.used) continue;
       const ox = p.x - o.x, oz = p.z - o.z, od = Math.hypot(ox, oz) || 1, rr = (o.r || 4.5) + 1.5;
       if (od < rr) { gx += ox / od * 2; gz += oz / od * 2; }
     }
@@ -699,6 +706,33 @@
       }
     } catch {}
     return null;
+  }
+
+  // ==================== 喵喵商店方法（混淆名随 build 变） ====================
+  // build mxua1qy7：$10ygivh(item) 买一件 / $1ajgrm3() 刷新货架 / $mw83g() 当前刷新价
+  // build mxvoz5gb：$h618va(item) / $t59oki() / $1t3n2lq()
+  // 候选名都找不到时，按源码特征在 run 的原型方法里动态定位（和 throwMethod 同一思路）。
+  function shopApi(run) {
+    const pick = (cands, test) => {
+      if (!run) return null;
+      for (const k of cands) { try { if (typeof run[k] === 'function') return run[k]; } catch {} }
+      try {
+        const proto = Object.getPrototypeOf(run) || {};
+        for (const k of Object.getOwnPropertyNames(proto)) {
+          if (k === 'constructor') continue;
+          const d = Object.getOwnPropertyDescriptor(proto, k);
+          if (!d || typeof d.value !== 'function') continue;
+          const src = Function.prototype.toString.call(d.value);
+          if (test(src)) return d.value;
+        }
+      } catch {}
+      return null;
+    };
+    return {
+      buy: pick(['$h618va', '$10ygivh'], (s) => /\.sold\b/.test(s) && /\.price\b/.test(s) && /this\.gold\s*-=\s*[\w$]+\.price/.test(s)),
+      reroll: pick(['$t59oki', '$1ajgrm3'], (s) => /this\.shop\.stock\s*=/.test(s) && /this\.gold\s*-=/.test(s)),
+      cost: pick(['$1t3n2lq', '$mw83g'], (s) => /this\.shopRerolls/.test(s) && /Math\.round/.test(s)),
+    };
   }
 
   function frame(run, input) {
@@ -750,20 +784,18 @@
           // 不覆盖 steer 选的普通地图目标，只在它没设（如残血逃跑）时补个标签
           if (activeField && !state.target) state.target = '裂隙场战斗中';
           state.wantRift = null;
-          // 大地图裂隙：清完当前波次后立刻叫下一波（游戏内按 E 也是 rf.callWaveNow()），加快清场；
-          //   还有活着的裂隙波次怪时先不叫，避免把两波叠在一起。
+          // 大地图裂隙：提前呼叫下一波 = 游戏内按 E 的 rf.callWaveNow()（build mxvoz5gb 源码实证）。
+          //   canCallWave() 的判定只要求：!busy && phase==='waves' && wave>=1 && wave<waves && waveAge>=minGap(2s)，
+          //   不要求清完当前波（游戏提示 [E] Adelantar la oleada 也是这时就出现）。之前额外要求 aliveMobs===0，
+          //   结果几乎永远等不到（游戏 1.6s 后按 30% 残怪或清完 0.4s 自己就自动叫下一波了）→ 提前呼叫形同无效。
+          //   现在只要 canCallWave() 为真就立刻叫。
           if (activeField && cur.phase === 'waves' && cur.tear && now - (state.lastCallWave || 0) > 800) {
             try {
-              const em = run.enemies, fmobs = cur.mobs || [];
-              let aliveMobs = 0;
-              for (let k = 0; k + 1 < fmobs.length; k += 2) {
-                const mi = fmobs[k];
-                if (em?.alive?.[mi] && !(em.dying?.[mi] > 0) && !(em.charm?.[mi] > 0)) aliveMobs++;
-              }
-              if (aliveMobs === 0 && typeof rf.canCallWave === 'function' && rf.canCallWave()) {
+              if (typeof rf.canCallWave === 'function' && rf.canCallWave()) {
                 state.lastCallWave = now;
+                const nextWave = (cur.wave || 0) + 1, totalWaves = cur.waves || '?';
                 if (typeof rf.callWaveNow === 'function') rf.callWaveNow();
-                log('裂隙：提前召唤下一波');
+                log(`裂隙：提前召唤第 ${nextWave}/${totalWaves} 波`);
               }
             } catch {}
           }
@@ -884,7 +916,18 @@
         state.visited.set(near, now);            // 记下来，同一个东西不反复去
         state.session = { kind: near.kind, start: now, acted: false }; // 弹窗处理器要知道是谁打开的、选过没有
         if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // 召唤首领后跑开
-        try { ia.interact(near); log('互动：' + cn(nvLabel(near))); } catch {}
+        try {
+          // 钻角犀兽（build mxvoz5gb 源码实证）：interact → Rhydon 的 jt(run, obj)：roars = ++run.roars，
+          // 每次加 1 层（+30% 首领 HP、+12% 伤害、多精英随从、多 1 个超级球），第 3 次才置 used=true。
+          // 游戏里每按一次 E 只响一声，bot 直接连调到第 3 层，不再一层一层来（绝不超 3 层）。
+          if (near.kind === 'rhydon' && !near.used && !run.bossSpawned) {
+            for (let k = 0; k < 3 && !near.used && (run.roars || 0) < 3; k++) ia.interact(near);
+            log(`互动：钻角犀兽（直接开到 ${Math.min(3, run.roars || 0)} 层）`);
+          } else {
+            ia.interact(near);
+            log('互动：' + cn(nvLabel(near)));
+          }
+        } catch {}
       }
 
       // --- 看门狗：watchMin 分钟里一直没离开 3 米范围 → 真卡死了，重开这一局 ---
@@ -952,6 +995,26 @@
   const BAD = { difficulty: -30, eliteSpawn: -20, enemyAmount: -30, eliteDamage: -10 }; // 让游戏变难的属性卡：大幅扣分，基本不会选
   const DPS = { damage: 5, attackSpeed: 5, area: 3, projectiles: 4, critChance: 3, critDamage: 2, special: 3, physical: 3, maxHp: 2, armor: 2 }; // 输出和保命属性的加分
   const farmBonus = (stats) => Math.max(0, ...(stats || []).map((s) => FARM[s] || 0));
+  // 升级日志用的中文名：卡片种类 + 维生素属性
+  const OFFER_KIND_CN = { newMove: '新招式', upMove: '升级招式', newVit: '新维生素', upVit: '升级维生素' };
+  const STAT_CN = {
+    damage: '伤害', physical: '物攻', special: '特攻', attackSpeed: '攻速', area: '范围', projectiles: '弹幕',
+    critChance: '暴击率', critDamage: '暴击伤害', duration: '持续时间', statusChance: '异常概率', statusDamage: '异常伤害',
+    eliteDamage: '精英伤害', maxHp: '生命上限', armor: '护甲', regen: '回复', lifesteal: '吸血', healing: '治疗',
+    evasion: '闪避', shieldMax: '护盾上限', overheal: '过量治疗', moveSpeed: '移速', speed: '移速',
+    pickupRange: '拾取范围', luck: '幸运', gold: '金币', xpGain: '经验', difficulty: '难度', eliteSpawn: '精英数量', enemyAmount: '敌人数量',
+  };
+  function offerLog(o, stat, run, name) {        // 一张升级卡的中文描述（招式带名字，维生素带属性）
+    let s = OFFER_KIND_CN[o.kind] || o.kind || '未知卡';
+    if (o.kind === 'newMove' || o.kind === 'upMove') {
+      const nm = name || (o.kind === 'upMove' ? run?.player?.moves?.[o.slot]?.def?.name : '');
+      if (nm) s += `「${nm}」`;
+    } else if (stat) s += `·${STAT_CN[stat] || stat}`;
+    if (o.rarity) s += '★' + o.rarity;
+    if (inPlan(run, o)) s += '[方案]';
+    else if (isFav(run, o)) s += '[收藏]';
+    return s;
+  }
 
   // 选卡优先级（farm 模式）：学新技能 3000 > 金钱/经验 1000 > 稀有度每星 100 > 伤害类 50 > 速度 20 > 保命 10；变难的卡 -2000
   const ECO = new Set(['gold', 'xpGain']);
@@ -1046,8 +1109,13 @@
         else if (isFav(run, o)) bonus = 10000;        // 第二层：收藏标识的招式
         return score(o, stats?.[i]) + bonus;          // 第三层：品质（稀有度 + 属性档位）
       });
-      log(`升级选第 ${best + 1} 张：` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o) ? '[方案]' : isFav(run, o) ? '[收藏]' : ''}`).join(' '));
-      setTimeout(() => clickCard('.cards .card.offer', best), 400);
+      setTimeout(() => {                          // 等卡片渲染出来再记日志：新招式名字从卡片标题读取
+        const cards = document.querySelectorAll('.cards .card.offer');
+        const desc = offers.map((o, i) => offerLog(o, stats?.[i], run,
+          o.kind === 'newMove' ? (cards[i]?.querySelector('h3')?.textContent || '').trim() : ''));
+        log(`升级选第 ${best + 1} 张：` + desc.join(' '));
+        clickCard('.cards .card.offer', best);
+      }, 400);
     } catch {}
   }
 
@@ -1063,13 +1131,35 @@
     } catch {}
   }
 
-  function blessing(run, opts) {                 // 祭坛祝福：选最稀有的
+  // ===== 卡比兽 / 祭坛祝福自动选择方案（build mxvoz5gb 源码实证）=====
+  //   Snorlax 互动 → $xwhll3('Bendición de Snorlax') → showBlessing，offer = { label, mods:[{stat,add|mul}], rarity }；
+  //   rarity 0-4 对应倍率 [1, 1.2, 1.45, 1.75, 2.1]（祝福池 Fd 的 22 种属性祝福）。
+  //   方案：属性基础权重 × 稀有度倍率（刷资源 > 输出 > 生存 > 功能），同分取靠前。
+  const BLESS_W = {
+    gold: 100, xpGain: 100,                                    // 刷资源：金币/经验
+    damage: 92, attackSpeed: 88, projectiles: 84, area: 78,    // 输出
+    critChance: 74, critDamage: 70, special: 66, physical: 66,
+    eliteDamage: 60, duration: 56, statusChance: 50, projSpeed: 46,
+    maxHp: 40, armor: 38, regen: 36, lifesteal: 34, evasion: 32, // 生存
+    moveSpeed: 28,                                             // 机动
+    luck: 18, pickupRange: 16,                                 // 幸运/拾取
+  };
+  const BLESS_RAR_MUL = [1, 1.2, 1.45, 1.75, 2.1];
+  function blessScore(o) {
+    const r = Math.max(0, Math.min(4, Math.round(o?.rarity ?? 0)));
+    const stats = (o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m).filter(Boolean);
+    const w = Math.max(15, ...stats.map((st) => BLESS_W[st] || 0)); // 未知属性兜底 15
+    return w * (BLESS_RAR_MUL[r] ?? 1);
+  }
+  function blessing(run, opts) {                 // 卡比兽 / 祭坛祝福：按方案自动选一张
     try {
       const [ok] = checkAllowed(run);            // 排名检测
       if (!ok || !cfg.autoBless || !opts?.length) return;
-      // 2026-12-04：mods 结构兜底 stat/mod.stat/裸字符串，避免版本变化后全部同分变固定选第一张
-      const best = pickBest(opts, (o) => (o?.rarity ?? 0) * 100 + tier((o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m), true)); // 和升级卡同样的优先级，但不排除变难的祝福
-      log(`祝福选第 ${best + 1} 个`);
+      const best = pickBest(opts, blessScore);
+      const o = opts[best];
+      const stat = (o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m).find(Boolean);
+      const statCn = stat ? (STAT_CN[stat] || stat) : '';
+      log(`祝福选第 ${best + 1} 个：${statCn || (o?.label || '祝福')}${o?.rarity ? '★' + o.rarity : ''}（评分 ${Math.round(blessScore(o))}）`);
       setTimeout(() => clickCard('.cards button.card', best), 400);
     } catch {}
   }
@@ -1080,6 +1170,32 @@
   const DOJO_BELT_CN = { 1: '绿带', 2: '棕带', 3: '黑带' };
   // 排除：道馆竞速 race（按顺序跑光柱，黑带 10 根）、树木站姿 statue（站着不动）、毫发无伤 untouched（不能被碰到）
   const DOJO_BAD = new Set(['race', 'statue', 'untouched']);
+  // 道场祝福的 .dj-stat 选项：build mxvoz5gb 源码实证 —— 选项来自同一祝福池 Fd(e)（ml(e, belt) → Id(e, key, Gc[belt])，
+  //   带位 1/2/3 → 稀有度 2/3/4，同带位稀有度相同），图标由 iM 表把属性映射到道具图标（aM(t) → cc，img src 含 items/<icon>.png）。
+  //   反查图标拿属性 key，复用 BLESS_W 的同一套祝福权重方案（不再写死 pickupRange）。
+  const DOJO_ICON_STAT = {
+    'muscle-band': 'damage', 'quick-claw': 'attackSpeed', 'sitrus-berry': 'maxHp', 'choice-scarf': 'moveSpeed',
+    'scope-lens': 'critChance', 'wide-lens': 'area', 'lucky-egg': 'xpGain', 'leftovers': 'regen',
+    'assault-vest': 'armor', 'lucky-punch': 'luck', 'light-clay': 'duration', 'toxic-orb': 'statusChance',
+    'razor-claw': 'critDamage', 'choice-band': 'physical', 'choice-specs': 'special', 'honey': 'pickupRange',
+    'x-speed': 'projSpeed', 'big-root': 'lifesteal', 'cleanse-tag': 'eliteDamage', 'bright-powder': 'evasion',
+    'amulet-coin': 'gold', 'pp-max': 'projectiles',
+  };
+  function dojoStatKey(el) {
+    if (!el) return '';
+    const src = el.querySelector('img')?.getAttribute('src') || '';
+    const m = /([a-z0-9-]+)\.png/i.exec(src);
+    if (m && DOJO_ICON_STAT[m[1]]) return DOJO_ICON_STAT[m[1]];
+    for (const [icon, stat] of Object.entries(DOJO_ICON_STAT)) if (src.includes(icon)) return stat;
+    const txt = el.textContent || '';
+    if (/拾取范围|rango de recogida|pickup range/i.test(txt)) return 'pickupRange';
+    if (/金币|Pokédólares|Pokédollar/i.test(txt)) return 'gold';
+    if (/经验|experiencia/i.test(txt)) return 'xpGain';
+    if (/攻速|velocidad de ataque|attack speed/i.test(txt)) return 'attackSpeed';
+    if (/伤害|daño/i.test(txt)) return 'damage';
+    if (/生命|PS máx|max HP/i.test(txt)) return 'maxHp';
+    return '';
+  }
   const dojoTrialKeyFromText = (txt) => /百拳|Cien Pu|Hundred Fists/i.test(txt) ? 'wave'
     : /连射|Ráfaga/i.test(txt) ? 'rush'
     : /圈内套路|Kata del c|Circle kata/i.test(txt) ? 'circle'
@@ -1181,7 +1297,7 @@
     //   openDojo → ui.showDojo(.dj-modal)：左侧 .dj-trial 挑战（offers 按 belt 升序），右侧 .dj-stat 祝福效果，
     //   右下 .dj-go 确认。面板开关沿用 useNpc；等级门槛在 objectWeight（>100 级才去）。
     //   策略：优先最高带位（黑带 > 棕带 > 绿带）；排除 race(光柱) / statue(站着不动) / untouched(不能被碰到)；
-    //   祝福效果选 pickupRange（拾取范围）；没有合适的挑战就点「Ahora no」并跳过这个道场。
+    //   祝福效果按 BLESS_W 方案（与卡比兽/祭坛祝福同一套权重）选最高分；没有合适的挑战就点「Ahora no」并跳过这个道场。
     if (m.classList.contains('dj-modal') || m.querySelector('.dj')) {
       if (!cfg.useNpc) return;
       if (state.dojoEl !== m) { state.dojoEl = m; state.dojoAt = now; state.dojoStep = 0; state.dojoChoice = null; return; }
@@ -1213,8 +1329,16 @@
       }
       if (state.dojoStep === 1) {
         const stats = [...m.querySelectorAll('.dj-stat')];
-        const pr = stats.find((b) => /拾取范围|rango de recogida|pickup range/i.test(b.textContent || ''));
-        if (pr && !pr.classList.contains('on')) pr.click();      // 点祝福会再次重建 .dj-stat
+        // 同一带位里稀有度相同 → 直接按 BLESS_W 属性权重选最高分（和卡比兽/祭坛祝福同一套方案）
+        let pick = null, pickStat = '', pickScore = -1;
+        for (const b of stats) {
+          const st = dojoStatKey(b);
+          if (!st) continue;                                     // 图标/文字都认不出的不选
+          const sc = BLESS_W[st] || 15;
+          if (sc > pickScore) { pick = b; pickScore = sc; pickStat = st; }
+        }
+        if (pick && !pick.classList.contains('on')) pick.click(); // 点祝福会再次重建 .dj-stat
+        state.dojoStatPick = pickStat || dojoStatKey(stats.find((b) => b.classList.contains('on')) || stats[0]);
         state.dojoStep = 2; state.dojoAt = now;
         return;
       }
@@ -1223,26 +1347,32 @@
         if (go && ch) {
           state.dojoStep = 3;
           go.click();
-          const statOn = (m.querySelector('.dj-stat.on')?.textContent || '').trim();
-          log(`道场：选${DOJO_BELT_CN[ch.belt] || ch.belt + '带'}「${DOJO_TRIAL_CN[ch.key] || ch.key}」，效果选${/拾取范围|rango de recogida|pickup range/i.test(statOn) ? '拾取范围' : statOn || '当前祝福'}`);
+          const statKey = state.dojoStatPick || dojoStatKey(m.querySelector('.dj-stat.on'));
+          const statCn = statKey ? (STAT_CN[statKey] || statKey) : (m.querySelector('.dj-stat.on')?.textContent || '').trim();
+          log(`道场：选${DOJO_BELT_CN[ch.belt] || ch.belt + '带'}「${DOJO_TRIAL_CN[ch.key] || ch.key}」，祝福选${statCn || '当前祝福'}`);
         }
         return;
       }
       return;
     }
-    // ===== 喵喵商店（kind=meowth，build mxua1qy7 源码实证）=====
+    // ===== 喵喵商店（kind=meowth，build mxvoz5gb 源码实证）=====
     //   showShop → .modal.shop-modal：.cards button.card 商品（.price.ok / .sold / .no）、.shop-all「Comprar todo」、
-    //   .shop-reroll「Renovar surtido」、.shop-exit；run 上方法：$10ygivh(item) 买一件、$1ajgrm3() 刷新货架、$mw83g() 当前刷新价。
+    //   .shop-reroll「Renovar surtido」、.shop-exit；run 上方法（混淆名每版会变，用 shopApi 动态找）：
+    //   mxvoz5gb: $h618va(item) 买一件、$t59oki() 刷新货架、$1t3n2lq() 当前刷新价；
+    //   mxua1qy7 旧名: $10ygivh / $1ajgrm3 / $mw83g。
     //   策略：autoMeowth 开时，金币 > meowthGold（默认 1 万）才去互动（objectWeight）。到店后：
     //     金币 > meowthAllGold（默认 5 万）→ 触发「全部购买」+ 刷新循环：每轮买光当前货架买得起的物品，
     //     不够刷新或买不到任何物品就停，最后离开商店（恢复对局）；
     //     未达全部购买阈值 → 交给通用弹窗逻辑（只买第一个买得起的再离开）。
     if (m.classList.contains('shop-modal')) {
-      const buyFn = run?.$10ygivh, rerollFn = run?.$1ajgrm3, rerollCostFn = run?.$mw83g;
+      const api = shopApi(run);
+      const buyFn = api.buy, rerollFn = api.reroll, rerollCostFn = api.cost;
       if (state.shopEl !== m) {
         state.shopEl = m; state.shopAt = now; state.shopDone = null;
         state.shopOurs = !!(state.session && state.session.kind === 'meowth' && now - state.session.start < 5000);
-        state.shopAll = state.shopOurs && cfg.useNpc && cfg.autoMeowth && (run?.gold || 0) > (cfg.meowthAllGold ?? 50000) &&
+        const wantAll = state.shopOurs && cfg.useNpc && cfg.autoMeowth && (run?.gold || 0) > (cfg.meowthAllGold ?? 50000);
+        if (wantAll && !(buyFn && rerollFn && rerollCostFn)) log('喵喵商店：未找到购买/刷新方法（游戏可能更新了），本次不全部购买');
+        state.shopAll = wantAll &&
           typeof buyFn === 'function' && typeof rerollFn === 'function' && typeof rerollCostFn === 'function';
       }
       if (state.shopDone === m) return;
@@ -1376,6 +1506,33 @@
         const leave = nvCards.find(isLeave) || m.querySelector('.actions button.btn.ghost');
         leave?.click();
         log('井边的呆呆兽：没有可选的选项，继续赶路');
+      }
+      return;
+    }
+    // ===== 信使鸟的快递（nv 遭遇 scene=delibird，build mxvoz5gb 源码实证）=====
+    //   addNovel(225, data={nv:'enc', scene:'delibird'}) → 标题「La entrega de Delibird / 信使鸟的快递」；
+    //   nv-cards 弹窗只有 1 张卡「打开礼物」(gift，外加取消「继续赶路」)。点它 → novel.giveOrb()：
+    //   宝珠槽未满（<2）给随机战斗宝珠，满了给 Pokédólares，随后 used=true。
+    //   按开关 autoDelibird：自动点「打开礼物」，没有可点的才继续赶路。
+    const nvIsDelibird = nvCards.length > 0 && (
+      /信使鸟的快递|La entrega de Delibird|Delibird's delivery|デリバードの配達/i.test(nvTitle) ||
+      nvCards.some((c) => /打开礼物|Abrir el regalo|Open the gift|プレゼントを開ける/i.test(nvCardText(c)))
+    );
+    if (nvIsDelibird) {
+      if (!cfg.autoDelibird) return;                                             // 开关关掉：不碰这个弹窗
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
+      if (now - state.modalSeen < 700) return;
+      if (state.delibirdPicked === m) return;                                    // 已经点过，等它关
+      const gift = nvCards.find((c) => !c.classList.contains('off') && !isLeave(c) && /打开礼物|Abrir el regalo|Open the gift|プレゼントを開ける/i.test(nvCardText(c)))
+        || nvCards.find((c) => !c.classList.contains('off') && !isLeave(c));
+      state.delibirdPicked = m;
+      if (gift) {
+        gift.click();
+        log('信使鸟的快递：打开礼物');
+      } else {
+        const leave = nvCards.find(isLeave) || m.querySelector('.actions button.btn.ghost');
+        leave?.click();
+        log('信使鸟的快递：没有可领的礼物，继续赶路');
       }
       return;
     }
@@ -1691,7 +1848,7 @@
       ['useNpc', '商店/老虎机/百变怪/道场等（道场 >100 级选最高带+拾取范围）'], ['autoMeowth', '喵喵商店自动购物（超阈值才去；超全买阈值全部购买+刷新）'], ['rifts', '裂隙自动化（开缝 / 按 E 查看 / 弃牌卡开场 / 提前叫波次）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
     ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['autoOrb', '战斗宝珠自动使用（沉眠/石化/爆裂/治愈）'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
     ['保命', [['flee', '残血时逃跑 + 找回血']]],
-    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：默认选第 1 个（进化）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
+    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：默认选第 1 个（进化）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoDelibird', '信使鸟的快递：主动前往并打开礼物（宝珠/金币）'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
     ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
   ];
   const KIND_CN = { candy: '神奇糖果', chestkey: '宝箱钥匙', coin: '金币', xp: '经验', heal: '回血', magnet: '磁铁', bomb: '炸弹', repel: '喷雾',
@@ -1791,19 +1948,20 @@
           font:600 10.5px system-ui,"Microsoft YaHei",sans-serif;padding:1px 6px;cursor:pointer;line-height:1.4}
         #pb-logwin .lwlock:hover{background:rgba(255,255,255,.22)}
         #pb-logwin .lwlock.on{background:rgba(255,180,60,.28);border-color:rgba(255,190,80,.65);color:#ffe1a6}
-        #pb-logwin.locked{background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none}
+        #pb-logwin.locked{background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none;pointer-events:none}
+        #pb-logwin.locked .lwlock{pointer-events:auto}
         #pb-logwin.locked .lwh{background:transparent;cursor:default}
         #pb-logwin.locked .lwh small{display:none}
         #pb-logwin.locked .rs{display:none}
-        #pb-logwin.locked .logbody{text-shadow:0 1px 2px rgba(0,0,0,.9),0 0 3px rgba(0,0,0,.7)}
-        #pb-logwin.locked .logbody::-webkit-scrollbar-thumb{background:rgba(255,255,255,.28)}
+        #pb-logwin.locked .logbody{text-shadow:0 1px 2px rgba(0,0,0,.9),0 0 3px rgba(0,0,0,.7);scrollbar-width:none}
+        #pb-logwin.locked .logbody::-webkit-scrollbar{width:0;height:0;display:none}
         #pb-logwin .logbody{flex:1;min-height:0;overflow:auto;padding:5px 8px;white-space:pre-wrap;word-break:break-all;color:#cfd4e2;user-select:text}
         #pb-logwin .logbody::-webkit-scrollbar{width:6px;height:6px}
         #pb-logwin .logbody::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:3px}
         #pb-logwin .rs{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;touch-action:none;
           background:linear-gradient(135deg,transparent 0 55%,rgba(255,255,255,.35) 55% 62%,transparent 62% 70%,rgba(255,255,255,.35) 70% 77%,transparent 77%)}
       </style>
-      <div class="lwh" title="拖动标题栏移动；拖右下角调整大小"><span>游戏日志</span><span class="lwtools"><small>可拖动/缩放</small><button class="lwlock" type="button" title="锁定：禁止拖动/缩放并把背景变为完全透明">锁定</button></span></div>
+      <div class="lwh" title="拖动标题栏移动；拖右下角调整大小"><span class="lwtools"><button class="lwlock" type="button" title="锁定：禁止拖动/缩放并把背景变为完全透明">锁定</button><span>游戏日志</span></span><small>可拖动/缩放</small></div>
       <div class="logbody" id="pb-logwin-body"></div>
       <div class="rs" title="拖动调整大小"></div>`;
     document.documentElement.appendChild(logWin);
