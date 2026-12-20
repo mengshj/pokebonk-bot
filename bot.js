@@ -17,6 +17,7 @@
     jumpMode: 'always',   // always 不停地跳 | stuck 只在卡住时跳
     autoUlt: true,        // 终极技自动释放（R）：攒着等怪多再放
     autoForm: true,       // 极巨化自动释放（F，Forma Máxima）：有充能且 boss 在场时变形（2026-12-04）
+    autoOrb: true,        // 战斗功能宝珠自动使用（nv 系统 run.novel.orbs：沉眠/石化/爆裂/治愈；照明/诱惑不自动用）
     rifts: true,          // 裂隙自动化（2026-12-03）：C 开缝 / 3 香开融合缝 / 走向缝入口按 E
     ultMin: 12,           // 10 米内至少多少只怪才放终极技
     iaBoost: 2,           // 地图互动点的整体倍率（越大越爱去互动点，少捡零碎的金币经验）
@@ -53,8 +54,13 @@
     fleeHp: 30,           // 血量低于百分之多少开始逃
     watchdog: true,       // 挂机看门狗：长时间卡住 / 弹窗关不掉时自动重开这一局
     watchMin: 2,          // 卡住多少分钟算挂了
+    autoMeowth: true,     // 喵喵商店自动购物：金币 > 互动阈值才去；金币 > 全部购买阈值时全部购买+刷新循环
+    meowthGold: 10000,    // 喵喵商店互动金币阈值（超过才去互动）
+    meowthAllGold: 50000, // 喵喵商店全部购买金币阈值（超过才触发全部购买+刷新循环）
     getMeta: true,        // 局外资源（Bonk 代币、任务线索）
     getMons: true,        // 精灵：捕捉虚弱的野生精灵
+    autoReleaseAlly: true, // 队伍已满时：不扔友友球、直接放生新头目；满员换人弹窗（蛋孵化/化石等）自动放生新来的
+    autoPorygon: true,    // 多边兽：主动交互（交换道具）
     freeCage: true,       // 精灵：花钱解救笼子里的精灵（钱够时）
     getLoot: true,        // 地上的金币、经验、道具、招式学习器
     openFree: true,       // 免费精灵球 / 超级球
@@ -68,7 +74,11 @@
     restartDelay: 5,      // 自动下一局前等待的秒数
     maxRuns: 0,           // 最多自动刷几局（0 = 不限）
     collapsed: false,     // 面板是否折叠
+    panelHidden: false,   // 主面板隐藏开关（F4 或在面板上点 ×；隐藏后按 F4 恢复）
     x: null, y: null,     // 面板拖动后的位置
+    logPanel: true,       // 独立游戏日志面板显示开关（半透明；可拖动位置、右下角调大小）
+    logLocked: false,     // 独立日志面板锁定：禁止拖动/缩放，背景完全透明（只留文字）
+    logX: null, logY: null, logW: 300, logH: 170, // 独立日志面板位置与大小（记住）
   };
   let cfg = { ...defaults };                     // 当前生效的设置，先复制一份默认值
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {} // 读取上次保存的设置覆盖默认值；读不到就忽略
@@ -88,7 +98,7 @@
     totalKills: 0,             // 自动刷完的局累计击杀
     restartAt: 0,              // 上次自动点“再来一局”的时间
     restartTimer: null,        // 等待自动下一局的计时器
-    lastUse: 0, lastDodge: 0, lastUlt: 0, lastThrow: 0, lastForm: 0, // 各动作上次触发的时间（防止连发）
+    lastUse: 0, lastDodge: 0, lastUlt: 0, lastThrow: 0, lastForm: 0, lastOrb: 0, // 各动作上次触发的时间（防止连发）
     target: '',                // 当前正在去拿的东西（面板显示）
     modalEl: null,             // 当前正在处理的弹窗元素
     modalSeen: 0,              // 这个弹窗第一次出现的时间
@@ -106,6 +116,13 @@
     dojoStep: 0,               // 道场进度：0 未选挑战 / 1 已选挑战等选祝福 / 2 已选祝福待确认 / 3 已确认
     dojoChoice: null,          // 选中的道场挑战 { i, el, key, belt }
     dojoSkip: new WeakSet(),   // 弹窗里全是排除挑战的道场 → 这一区不再去
+    shopEl: null,              // 当前正在处理的喵喵商店弹窗元素
+    shopAt: 0,                 // 上次操作喵喵商店弹窗的时间
+    shopOurs: false,           // 这个喵喵商店是不是脚本互动打开的
+    shopAll: false,            // 这次喵喵商店是否进入「全部购买+刷新」循环
+    shopDone: null,            // 已经处理完、等待关闭的喵喵商店弹窗元素
+    lastAllyRelease: 0,        // 上次放生支援头目的时间（防连按）
+    partyPicked: null,         // 已经自动放生过新队员的满员换人弹窗元素（同一个弹窗只点一次）
     relicEl: null,             // 当前正在处理的裂隙遗物弹窗元素
     relicAt: 0,                // 上次操作遗物弹窗的时间（等渲染稳定）
     relicStep: 0,              // 遗物选择进度：0 未选 / 1 已选，等替换界面 / 2 已决定
@@ -125,7 +142,7 @@
     holdSpace: false,          // 脚本是不是正按着空格（滑翔用），只松开自己按的
     log: [],                   // 面板底部的最近动作记录
   };
-  const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 6); }; // 记一条动作日志，只保留最近 6 条
+  const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 80); }; // 记一条动作日志，保留最近 80 条（主面板显示前 6 条，独立日志面板显示全部）
 
   // ==================== 【在线/排名模式检测】（始终开启，不可关闭） ====================
   // 返回 [是否允许运行, 面板上显示的状态文字]。
@@ -158,6 +175,8 @@
     xp: 1.2,                                     // 经验球（太多了，权重最低）
   };
   const PICKUP_KINDS = ['xp', 'coin', 'heal', 'magnet', 'bomb', 'repel', 'candy', 'chestkey', 'tm-swords', 'tm-agility', 'tm-iron', 'tm-thunder', 'tm-payday']; // 游戏里拾取物种类的顺序（kind[i] 是这里的下标）
+  // 宝珠（novel.orbs，build mxua1qy7 源码实证）：战斗类 = 沉眠/石化/爆裂/治愈；照明（地图标记）、诱惑（吸经验）属探索拾取类，不自动用
+  const ORB_CN = { sleep: '沉眠宝珠', stun: '石化宝珠', blast: '爆裂宝珠', heal: '治愈宝珠', light: '照明宝珠', magnet: '诱惑宝珠' };
 
   // 最后的首领关（游戏的判断：第 4 区是圣域；没有圣域的地图第 3 区就是最终战）
   // 0.10.51 兼容：endless/relay 由布尔改成对象（模式配置），用 !! 归一成"是否处于该模式"。
@@ -167,14 +186,15 @@
   const isFinal = (run) => !isEndless(run) && !run.tower && !run.expedition && (run.sanctuary || run.stage >= 4 || (run.stage >= 3 && !run.biome?.sanctuary));
   const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= 360 || isFinal(run)); // 2026-12-04：420→360（剩 4 分钟就召唤）。原因：页面卡死/自杀重拉让新局从 Lv1 重开，活到 420s 才召唤的话很多局根本打不到 boss；提前 1 分钟给 boss 更多击杀窗口，boss 打完进传送门继续推进。最终关仍一进来就开。
 
-  // 能不能融合：至少两个“单独的”招式（不是融合招式、没被合并、不是随机/天气类）升到了 8 级（游戏融合机的要求）
+  // 能不能融合：至少两个“单独的”招式（不是融合招式、没被合并、不是随机/天气/强化类）升到了 8 级（游戏融合机的要求）
+  // build mxua1qy7 对齐：游戏 Rl() 只允许 arch 不是 fusion，且 weather/buff 招式不进融合机（除非招式在队伍配置里，这里不细分）。
   const moveSig = (run) => (run.player?.moves || []).map((m) => m ? (m.def?.id ?? '?') + ':' + (m.level || 0) : '-').join(','); // 招式组合的“指纹”
   // 友友球队伍满了没有（游戏：队伍上限 = 局外队伍格数 + 船票道具；满了再抓会弹出“换掉谁”的窗口）
   const teamFull = (run) => { const al = run.allies; try { return !!al && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
   function fuseReady(run) {
-    if (state.billSkipSig && state.billSkipSig === moveSig(run)) return false;   // 这套招式只能融合出 MissingNo. → 招式变了之前不再去
+    if (state.billSkipSig && state.billSkipSig === moveSig(run)) return false;   // 这套招式没有可用新融合（无组合/MissingNo./已拥有）→ 招式变了之前不再去
     const mv = run.player?.moves || [];
-    return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
+    return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'buff', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
   }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // 紫色（史诗/耿鬼）和金色祭坛
   const purpleOk = (run) => false;               // 金色、紫色祭坛：永远不开
@@ -223,10 +243,11 @@
       case 'portal':                                                            // 传送门
         return cfg.portal ? 6 : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;      // 百变怪：复制一个道具（有道具才去）
-      case 'meowth': return cfg.useNpc ? 14 : 0;                                // 喵喵商店：买第一个买得起的
+      case 'meowth': return cfg.useNpc && (!cfg.autoMeowth || (run.gold || 0) > (cfg.meowthGold ?? 10000)) ? 14 : 0; // 喵喵商店：超过互动金币阈值才去（autoMeowth 开时）
       case 'dojo': return cfg.useNpc && !state.dojoSkip.has(o) && !(run.dojo && !run.dojo.done) && (run.player.level || 0) > 100 ? 15 : 0; // 空手道馆：等级超过 100 级才交互（挑战/祝福在弹窗里按策略选）
       case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;            // Bill 融合机：两个招式都满 8 级才去
-      case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0; // 多边兽、道场、巢穴、Bill：选第一个
+      case 'porygon': return cfg.useNpc && cfg.autoPorygon !== false ? 14 : 0;  // 多边兽：交换道具（独立开关 autoPorygon）
+      case 'nest': return cfg.useNpc ? 14 : 0;                                  // 巢穴：选第一个
       case 'slots': return cfg.useNpc ? 6 : 0;                                  // 老虎机：转一次就走
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0; // 化石（翼龙）：选第二个选项                    // 化石：花最大血量复活，血多才去
       case 'hypno': return cfg.useNpc ? 6 : 0;                                  // 催眠貘：打开后直接点“完成”，不忘招式
@@ -305,6 +326,8 @@
     let capFight = cap && (cap.state === 'fight' || cap.state === 'roaming') ? cap.index : -1; // 要先打到虚弱的
     // 抓宝可梦最优先：捕捉目标不设时间上限，一直打到能扔球为止（只有逃命、区域快结束时才放下）
     // 友友球（Amigo Ball）：头目宝可梦被打倒后会趴下，9 米内按 E 扔友友球，收下它当队友
+    // 支援头目已满（team.length >= cap）时：不扔友友球；autoReleaseAlly 开着则直接放生（见 frame）
+    //   （队伍满员还有别的来源：巢穴给的蛋孵化、化石/事件招募都会走 allies.recruit → 满员弹 showParty，见 handleModal）
     const al = run.allies, amigoIdx = cfg.getMons && !teamFull(run) && al?.state === 'down' && al.down >= 0 && en.alive[al.down] ? al.down : -1;
     let alphaIdx = -1;                           // 头目宝可梦：已改到“打怪”那一档（见下面 hunts），这里不再强制去打
     if (false) {
@@ -521,7 +544,7 @@
     //   30 秒 life 过期自动关闭）；nearEntrance() = 距 entrance < 3.4 米且 !busy；按 E → inspect() →
     //   弃牌卡（state=modal，选 0 = options[0]）→ openOnMap → startField 在当前地图开场。
     //   导航优先级低于 boss / 抓怪：boss 在场先打 boss。
-    if (state.wantRift && bossIdx < 0 && !capturing && !riftActive) {
+    if (cfg.rifts !== false && state.wantRift && bossIdx < 0 && !capturing && !riftActive) {
       const rw = state.wantRift;
       const d = Math.hypot(rw.x - p.x, rw.z - p.z);
       if (d < 2.8) {
@@ -795,6 +818,27 @@
         try { fm.fire(); log('极巨化（boss 战，充能 ' + fm.charges + '）'); } catch {}
       }
 
+      // --- 战斗功能宝珠自动使用（nv 系统 run.novel.orbs；build mxua1qy7 源码实证）---
+      //   useOrb(i) 消耗第 i 个宝珠（等同按 B / 点 HUD 宝珠）：sleep 14m 催眠、stun 12m 眩晕 3s（都不影响 boss）、
+      //   blast 10m 对兽群 25% 生命伤害、heal 回 40% 生命；light（地图标记）、magnet（吸经验）是探索拾取类，不自动用。
+      const orbNv = run.novel, orbList = orbNv?.orbs;
+      if (cfg.autoOrb && Array.isArray(orbList) && orbList.length && typeof orbNv.useOrb === 'function' &&
+          now - state.lastOrb > 1000) {
+        const hasOrb = (k) => orbList.includes(k);
+        const useOrb = (k, why) => {
+          const i = orbList.indexOf(k);
+          if (i < 0) return;
+          try { orbNv.useOrb(i); state.lastOrb = now; log(`宝珠：${ORB_CN[k] || k}（${why}）`); } catch {}
+        };
+        const crowd = info.near10, pressured = info.close > 0 || info.danger > 3;
+        if (hpR < 0.4 && hasOrb('heal')) useOrb('heal', `残血 ${Math.round(hpR * 100)}%`);
+        else if ((hpR < 0.5 || info.fleeing) && pressured && hasOrb('stun')) useOrb('stun', '残血/被围，控场逃跑');
+        else if ((hpR < 0.5 || info.fleeing) && pressured && hasOrb('sleep')) useOrb('sleep', '残血/被围，催眠逃跑');
+        else if (crowd >= 8 && hasOrb('blast')) useOrb('blast', `10 米内 ${crowd} 只`);
+        else if (crowd >= 6 && hasOrb('sleep')) useOrb('sleep', `10 米内 ${crowd} 只`);
+        else if (crowd >= 5 && hasOrb('stun')) useOrb('stun', `10 米内 ${crowd} 只`);
+      }
+
       // --- 捕捉精灵：虚弱的精灵在 9 米内就扔球 ---
       // 2026-12-04 修复：0.11.1 里投掷方法从 throwBall 改成了混淆名 $303d3r（游戏内 t.hit('KeyE')&&capture.$303d3r()）。
       // 2026-12-19 修复：新 build mxtfzndz 又把方法名改成 $1u79rhc；KeyE 兜底因按键时序不生效 → 自动投球失效。
@@ -819,6 +863,17 @@
             else { input.pressed.add('KeyE'); log('扔友友球（KeyE）'); }
           }
         } catch {}
+      }
+      // --- 支援头目已满：不扔友友球，直接放生新头目（allies.dismiss → faint；build mxvoz5gb 源码实证）---
+      //   游戏按 G 的处理在 run.simulate() 开头（state==='play' && t.hit('KeyG') && allies.dismiss()），
+      //   而 frame 钩子在同帧稍后的 player.update 里；此时往 input.pressed 塞 KeyG 不会被本帧读取，
+      //   帧尾 input.endFrame() 还会 pressed.clear() 清掉 → 下一帧也读不到，所以必须直接调 dismiss()。
+      if (cfg.getMons && cfg.autoReleaseAlly && teamFull(run) && run.allies?.state === 'down' && now - state.lastAllyRelease > 500) {
+        state.lastAllyRelease = now;
+        try {
+          if (typeof run.allies.dismiss === 'function') { run.allies.dismiss(); log('支援头目已满：放生新头目'); }
+          else { input.pressed.add('KeyG'); log('支援头目已满：按 G 放生新头目'); }
+        } catch { input.pressed.add('KeyG'); log('支援头目已满：按 G 放生新头目'); }
       }
 
       // --- 自动互动（E）：站到想要的东西旁边就用 ---
@@ -1058,6 +1113,7 @@
     //   第一次按 E 在 steer 里做（同时 direct inspect 兜底）；面板出现后在这里等 700ms 再合成按 E，
     //   若合成 E 没生效，450ms 后兜底点击 .rc-go 按钮开场。
     if (m.classList.contains('rc-modal')) {
+      if (cfg.rifts === false) return;                             // 裂隙自动化/交互开关关掉：不碰裂隙卡
       if (state.modalEl !== m) {
         state.modalEl = m; state.modalSeen = now;
         state.riftCardStep = 0; state.riftConfirmAt = 0;
@@ -1173,6 +1229,52 @@
         return;
       }
       return;
+    }
+    // ===== 喵喵商店（kind=meowth，build mxua1qy7 源码实证）=====
+    //   showShop → .modal.shop-modal：.cards button.card 商品（.price.ok / .sold / .no）、.shop-all「Comprar todo」、
+    //   .shop-reroll「Renovar surtido」、.shop-exit；run 上方法：$10ygivh(item) 买一件、$1ajgrm3() 刷新货架、$mw83g() 当前刷新价。
+    //   策略：autoMeowth 开时，金币 > meowthGold（默认 1 万）才去互动（objectWeight）。到店后：
+    //     金币 > meowthAllGold（默认 5 万）→ 触发「全部购买」+ 刷新循环：每轮买光当前货架买得起的物品，
+    //     不够刷新或买不到任何物品就停，最后离开商店（恢复对局）；
+    //     未达全部购买阈值 → 交给通用弹窗逻辑（只买第一个买得起的再离开）。
+    if (m.classList.contains('shop-modal')) {
+      const buyFn = run?.$10ygivh, rerollFn = run?.$1ajgrm3, rerollCostFn = run?.$mw83g;
+      if (state.shopEl !== m) {
+        state.shopEl = m; state.shopAt = now; state.shopDone = null;
+        state.shopOurs = !!(state.session && state.session.kind === 'meowth' && now - state.session.start < 5000);
+        state.shopAll = state.shopOurs && cfg.useNpc && cfg.autoMeowth && (run?.gold || 0) > (cfg.meowthAllGold ?? 50000) &&
+          typeof buyFn === 'function' && typeof rerollFn === 'function' && typeof rerollCostFn === 'function';
+      }
+      if (state.shopDone === m) return;
+      if (state.shopAll) {
+        if (now - state.shopAt < 500) return;                    // 等弹窗渲染稳定
+        state.shopAll = false;                                    // 这次商店只跑一轮循环
+        state.shopDone = m;
+        const startGold = run.gold || 0;
+        let bought = 0, rerolls = 0, guard = 0;
+        try {
+          while (guard++ < 300) {
+            let n = 0;
+            for (const it of run.shop?.stock || []) {            // 购买当前货架上所有买得起且拿得下的物品（全部购买）
+              if (!it || it.sold || (run.gold || 0) < (it.price || 0)) continue;
+              let ok = false;
+              try { ok = buyFn.call(run, it); } catch {}
+              if (ok) { n++; bought++; }
+            }
+            if (!n) break;                                        // 买不到任何物品（金币不够或已满）→ 停
+            let cost = Infinity;
+            try { cost = rerollCostFn.call(run); } catch {}
+            if (!((run.gold || 0) >= cost)) break;                // 金币不够刷新货架 → 停
+            let ok = false;
+            try { ok = !!rerollFn.call(run); } catch {}
+            if (!ok) break;
+            rerolls++;
+          }
+        } catch {}
+        log(`喵喵商店：全部购买 ${bought} 件、刷新 ${rerolls} 次，花 ${startGold - (run.gold || 0)} ₽（剩 ${Math.floor(run.gold || 0)} ₽）`);
+        m.querySelector('.shop-exit')?.click();                   // 离开商店，恢复对局
+        return;
+      }
     }
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // 灰掉的（买不起/已满）不点
     const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
@@ -1346,6 +1448,35 @@
       if (cfg.autoItem && state.modalEl !== m) { state.modalEl = m; setTimeout(() => { if (take.isConnected) { take.click(); log('拿取道具'); } }, 400); }
       return;
     }
+    // ===== 满员“想加入队伍”换人弹窗（showParty，build mxvoz5gb 源码实证）=====
+    //   来源：allies.caught()（友友球）和 allies.recruit()（巢穴蛋孵化 / 化石 / 事件招募）在
+    //   team.length >= cap 时都会弹 showParty：标题「¡{name} quiere unirse a tu equipo!」，
+    //   .cards button.card 里最后一张是新来的（.sub = Déjalo marchar / Let it go / 放它走 / 見逃す…，
+    //   .key = Liberar al nuevo / Release the new one / 放生新来的…）；点它 = 放走新来的、保留现有队伍，
+    //   且蛋孵化等 recruit 回调会走补偿奖励（放走新来的才给）。不点的话 run.state 一直是 modal，
+    //   frame 早退 → 整个 bot 卡住不动（之前这里直接 return 交给玩家，导致蛋孵化后卡死）。
+    {
+      const cards = [...m.querySelectorAll('.cards button.card')];
+      const subOf = (c) => c.querySelector('.sub')?.textContent || '';
+      const h1 = m.querySelector('h1')?.textContent || '';
+      const joinNew = cards.find((c) => /Déjalo marchar|Let it go|Laisse-le partir|Lascialo andare|Deixe-o ir|Lass es ziehen|見逃す|놓아주기|Отпусти его|放它走/i.test(subOf(c)));
+      const isJoin = !!cards.length && (!!joinNew ||
+        /quiere unirse a tu equipo|wants to join your team|veut rejoindre ton équipe|vuole unirsi alla tua squadra|quer se juntar à sua equipe|möchte sich deinem Team anschließen|チームに加わりたそうだ|팀에 들어오고 싶어|хочет присоединиться к твоей команде|想加入你的队伍|想加入你的隊伍/i.test(h1));
+      if (isJoin) {
+        if (!cfg.autoReleaseAlly) return;                           // 开关关掉：留给玩家自己选
+        const newCard = joinNew
+          || cards.find((c) => /Liberar al nuevo|Release the new one|Libérer le nouveau|Libera il nuovo|Libertar o novo|Das neue freilassen|新しい方を逃がす|새 포켓몬 놓아주기|Отпустить нового|放生新来的|放生新來的/i.test(c.querySelector('.key')?.textContent || ''))
+          || cards[cards.length - 1];
+        if (!newCard) return;
+        if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; state.partyPicked = null; return; } // 等渲染稳定
+        if (state.partyPicked === m) return;                        // 已点过，等弹窗关闭
+        if (now - state.modalSeen < 700) return;
+        state.partyPicked = m;
+        newCard.click();
+        log('队伍已满：自动放生新来的（保留现有队伍）');
+        return;
+      }
+    }
     if (!cfg.autoModal) return;
     if (m.classList.contains('bm-modal')) {      // Bill 融合机
       if (state.billModal === m) return;
@@ -1355,16 +1486,33 @@
       const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // 所有“已经可以融合”的组合
       const isMissingNo = () => /missings*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // 融合结果是 MissingNo. → 不要
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
-      if (!rows.length) { close('融合机：还没有能融合的'); return; }
-      const tryRow = (k) => {                    // 一个一个试：选中组合 → 看结果是不是 MissingNo. → 不是就融合
+      if (!rows.length) {
+        // 全满级但融合机没有任何可融合组合（例如被排掉的强化/天气招式、只剩已融合/已合并招式等）：
+        // 记下这套招式指纹，本赛季这套招式不再反复来 Bill（招式变化/升级后指纹变了才会再试）。
+        state.billSkipSig = state.run ? moveSig(state.run) : null;
+        close('融合机：当前招式没有可融合组合，不再尝试');
+        return;
+      }
+      const tryRow = (k) => {                    // 一个一个试：选中组合 → 切「融合」页签 → 看结果是不是 MissingNo. → 不是就融合
         if (!m.isConnected) return;
-        if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('融合机：只能融合出 MissingNo.，不融合'); return; }
+        if (k >= rows.length) {
+          state.billSkipSig = state.run ? moveSig(state.run) : null;
+          close('融合机：没有可用的新融合（MissingNo./已拥有），不再尝试');
+          return;
+        }
         rows[k].click();
         setTimeout(() => {
-          m.querySelector('.bm-tab:not([disabled])')?.click();    // 第一个页签 = 融合（不是“合并”）
+          if (!m.isConnected) return;
+          const tabs = [...m.querySelectorAll('.bm-tab')];
+          const fuseTab = tabs.find((b) => /Fusionar|Fuse|融合/i.test(b.textContent || '')) || tabs[0];
+          if (!fuseTab || fuseTab.disabled) { tryRow(k + 1); return; }  // 只能合并/已拥有这个融合 → 不点合并，试下一组
+          fuseTab.click();                        // 明确切到「融合」页签（不是“合并/Unir”）
           setTimeout(() => {
+            if (!m.isConnected) return;
             if (isMissingNo()) { tryRow(k + 1); return; }
-            const go = m.querySelector('.bm-go'); if (go && !go.disabled) { go.click(); log('融合招式'); }
+            const go = m.querySelector('.bm-go');
+            if (go && !go.disabled) { go.click(); log('融合招式'); }
+            else tryRow(k + 1);
           }, 400);
         }, 400);
       };
@@ -1535,13 +1683,13 @@
 
   // ==================== 面板 UI ====================
   const TOGGLES = [                              // [分区, [[设置名, 显示文字, 快捷键], …]]
-    ['总开关', [['enabled', 'F8：挂起 / 恢复整个 bot（自动化全停，局面保持）', 'F8']]],
+    ['总开关', [['enabled', 'F8：挂起 / 恢复整个 bot（自动化全停，局面保持）', 'F8'], ['logPanel', '独立日志面板：显示 / 隐藏（半透明，可拖动位置/大小）']]],
     ['移动', [['autoMove', '自动走位 + 收集'], ['autoDodge', '被包围时滑铲'], ['autoJump', '自动跳跃（防卡墙）', 'F6']]],
-    ['优先收集', [['getMeta', '局外资源（Bonk、线索）'], ['getMons', '捕捉虚弱的精灵'], ['freeCage', '解救笼中精灵（花钱）'],
+    ['优先收集', [['getMeta', '局外资源（Bonk、线索）'], ['getMons', '捕捉虚弱的精灵'], ['autoReleaseAlly', '队伍已满时：自动放生新头目 / 自动关满员换人弹窗（不扔友友球）'], ['freeCage', '解救笼中精灵（花钱）'],
       ['openFree', '免费精灵球'], ['getLoot', '金币 / 道具 / 经验'], ['openPaid', '付费精灵球（钱够时）']]],
-    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['autoTablet', '未知图腾石板：主动拾取（4 块开密室）'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
-      ['useNpc', '商店/老虎机/百变怪/道场等（道场 >100 级选最高带+拾取范围）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
-    ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
+    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['autoTablet', '未知图腾石板：主动拾取（4 块开密室）'], ['autoPorygon', '多边兽：主动交互（交换道具）'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
+      ['useNpc', '商店/老虎机/百变怪/道场等（道场 >100 级选最高带+拾取范围）'], ['autoMeowth', '喵喵商店自动购物（超阈值才去；超全买阈值全部购买+刷新）'], ['rifts', '裂隙自动化（开缝 / 按 E 查看 / 弃牌卡开场 / 提前叫波次）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
+    ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['autoOrb', '战斗宝珠自动使用（沉眠/石化/爆裂/治愈）'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
     ['保命', [['flee', '残血时逃跑 + 找回血']]],
     ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：默认选第 1 个（进化）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
     ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
@@ -1582,7 +1730,7 @@
         #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
         #pb-bot.min .body{display:none}
       </style>
-      <div class="hd"><b>PokéBonk 辅助</b><button id="pb-min" title="折叠 (F7)">–</button></div>
+      <div class="hd"><b>PokéBonk 辅助</b><button id="pb-hide" title="隐藏主面板（F4 显示/隐藏）">×</button><button id="pb-min" title="折叠 (F7)">–</button></div>
       <div class="st off" id="pb-st">等待对局开始…</div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
@@ -1605,13 +1753,122 @@
             <option value="moves">招式优先</option><option value="stats">属性优先</option></select></label>
           <label class="row">下一局前等待（秒）<input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">最多刷几局（0=不限）<input type="number" id="pb-max" min="0" max="999"></label>
+          <label class="row">喵喵互动金币阈值 <input type="number" id="pb-mgold" min="0" max="99999999" step="1000"></label>
+          <label class="row">喵喵全部购买阈值 <input type="number" id="pb-mall" min="0" max="99999999" step="1000"></label>
         </div>
         <div class="sec"><h4>统计</h4><div class="stats" id="pb-stats"></div></div>
         <div class="sec"><h4>记录</h4><div class="log" id="pb-log"></div></div>
-        <div class="sec" style="color:#8f96b0;font-size:11px">WASD/方向键随时手动接管 · 排名局/合作/对战自动暂停</div>
+        <div class="sec" style="color:#8f96b0;font-size:11px">WASD/方向键随时手动接管 · 排名局/合作/对战自动暂停 · F4 隐藏/显示主面板</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
+
+    // ===== 独立游戏日志面板（半透明背景；拖动标题栏移动、拖右下角调大小；显示开关在主面板）=====
+    let logWin = null, logBody = null;
+    function placeLog() {
+      if (!logWin) return;
+      cfg.logW = Math.max(180, Math.min(Math.max(200, innerWidth - 16), Math.floor(+cfg.logW || 300)));
+      cfg.logH = Math.max(90, Math.min(Math.max(100, innerHeight - 16), Math.floor(+cfg.logH || 170)));
+      if (cfg.logX == null || cfg.logY == null) { cfg.logX = 12; cfg.logY = Math.max(8, innerHeight - cfg.logH - 12); }
+      cfg.logX = Math.max(0, Math.min(innerWidth - 80, +cfg.logX));
+      cfg.logY = Math.max(0, Math.min(innerHeight - 36, +cfg.logY));
+      logWin.style.left = cfg.logX + 'px'; logWin.style.top = cfg.logY + 'px';
+      logWin.style.width = cfg.logW + 'px'; logWin.style.height = cfg.logH + 'px';
+    }
+    logWin = document.createElement('div');
+    logWin.id = 'pb-logwin';
+    logWin.innerHTML = `
+      <style>
+        #pb-logwin{position:fixed;z-index:2147483646;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;
+          background:rgba(18,20,28,.58);color:#e8eaf2;font:12px/1.45 ui-monospace,Consolas,"Microsoft YaHei",monospace;
+          border-radius:8px;border:1px solid rgba(255,255,255,.12);box-shadow:0 6px 24px rgba(0,0,0,.35);
+          backdrop-filter:blur(4px);user-select:none}
+        #pb-logwin .lwh{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;cursor:move;flex:none;
+          background:rgba(255,255,255,.07);font:600 11.5px system-ui,"Microsoft YaHei",sans-serif;color:#dfe3ee;white-space:nowrap;touch-action:none}
+        #pb-logwin .lwh small{font-weight:400;opacity:.65;font-size:10.5px}
+        #pb-logwin .lwtools{display:flex;align-items:center;gap:6px}
+        #pb-logwin .lwlock{background:rgba(255,255,255,.12);color:#dfe3ee;border:1px solid rgba(255,255,255,.22);border-radius:4px;
+          font:600 10.5px system-ui,"Microsoft YaHei",sans-serif;padding:1px 6px;cursor:pointer;line-height:1.4}
+        #pb-logwin .lwlock:hover{background:rgba(255,255,255,.22)}
+        #pb-logwin .lwlock.on{background:rgba(255,180,60,.28);border-color:rgba(255,190,80,.65);color:#ffe1a6}
+        #pb-logwin.locked{background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none}
+        #pb-logwin.locked .lwh{background:transparent;cursor:default}
+        #pb-logwin.locked .lwh small{display:none}
+        #pb-logwin.locked .rs{display:none}
+        #pb-logwin.locked .logbody{text-shadow:0 1px 2px rgba(0,0,0,.9),0 0 3px rgba(0,0,0,.7)}
+        #pb-logwin.locked .logbody::-webkit-scrollbar-thumb{background:rgba(255,255,255,.28)}
+        #pb-logwin .logbody{flex:1;min-height:0;overflow:auto;padding:5px 8px;white-space:pre-wrap;word-break:break-all;color:#cfd4e2;user-select:text}
+        #pb-logwin .logbody::-webkit-scrollbar{width:6px;height:6px}
+        #pb-logwin .logbody::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:3px}
+        #pb-logwin .rs{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;touch-action:none;
+          background:linear-gradient(135deg,transparent 0 55%,rgba(255,255,255,.35) 55% 62%,transparent 62% 70%,rgba(255,255,255,.35) 70% 77%,transparent 77%)}
+      </style>
+      <div class="lwh" title="拖动标题栏移动；拖右下角调整大小"><span>游戏日志</span><span class="lwtools"><small>可拖动/缩放</small><button class="lwlock" type="button" title="锁定：禁止拖动/缩放并把背景变为完全透明">锁定</button></span></div>
+      <div class="logbody" id="pb-logwin-body"></div>
+      <div class="rs" title="拖动调整大小"></div>`;
+    document.documentElement.appendChild(logWin);
+    logBody = logWin.querySelector('#pb-logwin-body');
+    const logLockBtn = logWin.querySelector('.lwlock');
+    logLockBtn.onclick = () => { cfg.logLocked = !cfg.logLocked; save(); sync(); }; // 锁定/解锁：禁止拖动缩放 + 背景完全透明
+    placeLog();
+    addEventListener('resize', placeLog);
+    { // 拖动标题栏移动日志面板，位置会记住；锁定时禁止拖动
+      const lh = logWin.querySelector('.lwh');
+      lh.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('.lwlock') || cfg.logLocked) return;
+        const r = logWin.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+        try { lh.setPointerCapture(e.pointerId); } catch {}
+        let done = false;
+        const end = () => {
+          if (done) return; done = true;
+          lh.removeEventListener('pointermove', mv); lh.removeEventListener('pointerup', end);
+          lh.removeEventListener('pointercancel', end); lh.removeEventListener('lostpointercapture', end);
+          removeEventListener('blur', end);
+          try { lh.releasePointerCapture(e.pointerId); } catch {}
+          save();
+        };
+        const mv = (ev) => {
+          if (!(ev.buttons & 1)) return end();
+          cfg.logX = Math.max(0, Math.min(innerWidth - 80, ev.clientX - ox));
+          cfg.logY = Math.max(0, Math.min(innerHeight - 36, ev.clientY - oy));
+          logWin.style.left = cfg.logX + 'px'; logWin.style.top = cfg.logY + 'px';
+        };
+        lh.addEventListener('pointermove', mv); lh.addEventListener('pointerup', end);
+        lh.addEventListener('pointercancel', end); lh.addEventListener('lostpointercapture', end);
+        addEventListener('blur', end);
+        e.preventDefault(); e.stopPropagation();
+      });
+    }
+    { // 右下角拖动调整大小，大小会记住
+      const rs = logWin.querySelector('.rs');
+      rs.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || cfg.logLocked) return;
+        const r = logWin.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, w0 = r.width, h0 = r.height;
+        try { rs.setPointerCapture(e.pointerId); } catch {}
+        let done = false;
+        const end = () => {
+          if (done) return; done = true;
+          rs.removeEventListener('pointermove', mv); rs.removeEventListener('pointerup', end);
+          rs.removeEventListener('pointercancel', end); rs.removeEventListener('lostpointercapture', end);
+          removeEventListener('blur', end);
+          try { rs.releasePointerCapture(e.pointerId); } catch {}
+          save();
+        };
+        const mv = (ev) => {
+          if (!(ev.buttons & 1)) return end();
+          cfg.logW = Math.max(180, Math.min(innerWidth - r.left - 4, w0 + ev.clientX - sx));
+          cfg.logH = Math.max(90, Math.min(innerHeight - r.top - 4, h0 + ev.clientY - sy));
+          logWin.style.width = cfg.logW + 'px'; logWin.style.height = cfg.logH + 'px';
+        };
+        rs.addEventListener('pointermove', mv); rs.addEventListener('pointerup', end);
+        rs.addEventListener('pointercancel', end); rs.addEventListener('lostpointercapture', end);
+        addEventListener('blur', end);
+        e.preventDefault(); e.stopPropagation();
+      });
+    }
+    // 日志面板上的鼠标/滚轮/按键不传给游戏（滚轮可正常滚动日志）
+    for (const ev of ['mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup', 'pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'wheel', 'contextmenu'])
+      logWin.addEventListener(ev, (e) => e.stopPropagation());
 
     const sws = {};                              // 设置名 → 拨杆元素
     for (const [title, items] of TOGGLES) {      // 生成各分区的开关
@@ -1633,14 +1890,25 @@
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), sealIn = num('pb-sealn', 'sealCount', 0, 3, 0),
-      wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+      wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2),
+      mgIn = num('pb-mgold', 'meowthGold', 0, 99999999, 10000), maIn = num('pb-mall', 'meowthAllGold', 0, 99999999, 50000);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // 记住是自己改过的 // 数字设置：超出范围自动夹回去
     function sync() {                            // 把设置同步到界面
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; sealIn.value = Math.max(0, Math.min(3, Math.floor(+cfg.sealCount || 0))); wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      mgIn.value = cfg.meowthGold ?? 10000; maIn.value = cfg.meowthAllGold ?? 50000;
+      if (logWin) {
+        if (cfg.logPanel) { logWin.style.display = ''; placeLog(); } else logWin.style.display = 'none';
+        logWin.classList.toggle('locked', !!cfg.logLocked);
+        logLockBtn.textContent = cfg.logLocked ? '解锁' : '锁定';
+        logLockBtn.classList.toggle('on', !!cfg.logLocked);
+        logLockBtn.title = cfg.logLocked ? '已锁定：背景完全透明，禁止拖动/缩放（点此解锁）' : '锁定：禁止拖动/缩放并把背景变为完全透明';
+        logWin.querySelector('.lwh').title = cfg.logLocked ? '已锁定（禁止拖动）；点「解锁」恢复' : '拖动标题栏移动；拖右下角调整大小';
+      }
       el.classList.toggle('min', cfg.collapsed);
+      el.style.display = cfg.panelHidden ? 'none' : '';
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
     }
     sync();
@@ -1648,6 +1916,7 @@
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
+    $('pb-hide').onclick = () => { cfg.panelHidden = true; save(); sync(); };   // 隐藏主面板（F4 恢复）
 
     // 拖动：按住标题栏移动面板，位置会记住
     const hd = el.querySelector('.hd');
@@ -1691,10 +1960,10 @@
 
     // 快捷键（捕获阶段，比游戏先收到）
     const onKey = (e) => {
-      const map = { F5: 'enabled', F6: 'autoJump', F7: 'collapsed', F9: 'autoPick', F10: 'autoRestart' };
+      const map = { F4: 'panelHidden', F5: 'enabled', F6: 'autoJump', F7: 'collapsed', F9: 'autoPick', F10: 'autoRestart' };
       const k = map[e.code];
       if (!k) return;
-      if (k === 'enabled' && e.repeat) return;   // F8 长按补帧防抖（用户肌肉记忆是 F8 → F5/F8 都认）
+      if ((k === 'enabled' || k === 'panelHidden') && e.repeat) return;   // F8/F4 长按防抖（用户肌肉记忆是 F8 → F5/F8 都认）
       cfg[k] = !cfg[k]; save(); sync(); e.preventDefault();
       if (k === 'enabled') {
         log('F8 总开关 → ' + (cfg.enabled ? '开启（bot 全部恢复）' : '挂起（暂停一切自动化，局面保持现状）'));
@@ -1730,7 +1999,11 @@
         cell('本局时间', run ? fmt(run.time || 0) : '-') + cell('区域剩余', left) +
         cell('等级', run?.player?.level ?? '-') + cell('金钱', run ? Math.floor(run.gold || 0) : '-') +
         cell('击杀', run?.stats?.kills ?? '-') + cell('已刷局数', state.runsDone) + cell('累计击杀', state.totalKills);
-      $('pb-log').textContent = state.log.join('\n');
+      $('pb-log').textContent = state.log.slice(0, 6).join('\n');
+      if (logBody) {
+        const txt = state.log.join('\n') || '（暂无记录）';
+        if (logBody.textContent !== txt) logBody.textContent = txt;
+      }
     }, 300);
   }
 
@@ -1738,6 +2011,7 @@
     timers.forEach(clearInterval); keyHandlers.forEach((h) => removeEventListener('keydown', h, true));
     if (state.restartTimer) clearTimeout(state.restartTimer);
     document.getElementById('pb-bot')?.remove();
+    document.getElementById('pb-logwin')?.remove();
   }
   window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // 给启动器的条件断点调用
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // 页面加载完再画面板

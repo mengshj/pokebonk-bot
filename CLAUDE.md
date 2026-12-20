@@ -49,10 +49,10 @@ node launcher.mjs "G:\PokeBonk\PokeBonk.exe"
 - 权限过滤：所有自动功能在动手前都调用 `checkAllowed(run)`（基于 `run.meta.ticket` 判定离线/排名/合作/对战），收紧或放宽只改这一处。
 - `frame(run, input)` 是每帧主循环：`steer(run, input, info)` 产出世界坐标单位方向 `[x, z]`，优先级依次为 残血逃跑 > 大招冲怪群 > 祭坛充能 > 强制目标（召唤/打 boss、传送门、Bill 融合、抓宝可梦、裂隙口/Alpha） > 候选目标打分（`距离 ÷ 权重 × 怪群惩罚`：狩猎/打怪/互动物 `objectWeight`/拾取物 `PICKUP_W`） > 清怪绕圈/随机游走，再叠加躲怪推力、避边、紫祭坛排斥；最后按 `run.camYaw` 转成相机相对量写入 `input.stickX/stickY`。`objectWeight()` 是互动物是否/多想要的单一决策表。
 - 同文件还包含：裂隙自动化（`run.rifts`：开撕裂口 → 按 E → 弃牌卡 → `callWaveNow` 提前叫波次）、终极技/极巨化、投球（`throwMethod` 按候选混淆名 + 源码特征动态找投球方法）、E 互动、看门狗卡死重开、自动闪避/跳跃/卡墙绕路。
-- `handleModal(run, now)` 由 500ms 定时器驱动，按 `.modal` 内的结构/class 分派处理：`.rc-modal`（裂隙弃牌卡）、`.seal-modal`（挑战封印）、`.nv-card`（招式风格/太晶/变体/路线之径）、`.rl-wrap`（裂隙遗物，含满 3 个时的替换阶段）、`.bm-modal`（Bill 融合机，排除 MissingNo.）、老虎机（Máximo 两段确认梭哈）、商店/化石/圣地二选一、通用弹窗（2.5s 后选第一张，再 5s 后仅关闭脚本自己互动打开的弹窗）。弹窗识别优先用结构/class，文字正则兼容 ES/EN/ZH 兜底。
+- `handleModal(run, now)` 由 500ms 定时器驱动，按 `.modal` 内的结构/class 分派处理：`.rc-modal`（裂隙弃牌卡）、`.seal-modal`（挑战封印）、`.nv-card`（招式风格/太晶/变体/路线之径）、`.rl-wrap`（裂隙遗物，含满 3 个时的替换阶段）、`.bm-modal`（Bill 融合机，排除 MissingNo.）、满员换人弹窗 `showParty`（蛋孵化/化石等招募满员时，自动点「放它走」放生新来的）、老虎机（Máximo 两段确认梭哈）、商店/化石/圣地二选一、通用弹窗（2.5s 后选第一张，再 5s 后仅关闭脚本自己互动打开的弹窗）。弹窗识别优先用结构/class，文字正则兼容 ES/EN/ZH 兜底。
 - 选卡决策：`levelUp` 用游戏回调 `cb(card,'reroll'|'banish')` 处理重抽/放逐；评分三层 **方案 `run.planSnap`(20000) > 收藏 `run.favs`(10000) > 品质 `score()`**。`itemChoice` 同样“方案优先 > 稀有度 > 属性档位”；`blessing` 按稀有度 + 属性档位（不扣变难属性）。DOM 点击统一用 `clickCard(selector, index)` 重试。
 - 服务端游戏 UI 流程（主菜单自动开局、结算再来一局、离线确认框）也在这个 500ms 定时器里按 DOM 选择器点击。
-- 面板/热键：F5/F8 = 总开关 `enabled`（挂起整个 bot；F8 有单独监听 `onKey8`，因为历史语义改过），F6 = `autoJump`，F7 = 折叠，F9 = `autoPick`，F10 = `autoRestart`。
+- 面板/热键：F4 = 隐藏/显示主面板 `panelHidden`（也可点面板右上角 ×），F5/F8 = 总开关 `enabled`（挂起整个 bot；F8 有单独监听 `onKey8`，因为历史语义改过），F6 = `autoJump`，F7 = 折叠，F9 = `autoPick`，F10 = `autoRestart`。
 - 游戏版本适配是很重要的维护工作：改动涉及游戏内部机制时，保留/补充带日期和 build id 的「源码实证」注释，并用 `build xxxx` 匹配当前游戏版本；混淆名变化时优先做候选名+源码特征动态发现（参考 `throwMethod`）。
 
 ## 网页油猴线架构（web-userscript/pokebonk-afk.user.js）
