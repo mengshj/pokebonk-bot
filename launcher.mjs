@@ -100,15 +100,39 @@ const HOOKS = [
       // 升级卡里的“维生素”只有 id，要用游戏的维生素表（offerCard 里的 XX.get(n.vit).stat）查出它加的是哪项属性
       const vit = /([\w$]+)\.get\([\w$]+\.vit\)\.stat/.exec(src)?.[1];
       const stats = vit ? safe(`${m[2]}.map(o=>o.vit!=null?${vit}.get(o.vit)?.stat??null:null)`) : 'null';
+      // 新招式卡只有 id：用 offerCard 里的招式归一化查询函数（let n=ne(t.id)）取等级 1 的数值给 bot 评分
+      const look = /t\.kind===`newMove`\)\{let [\w$]+=([\w$]+)\(t\.id\)/.exec(src)?.[1];
+      const infos = look ? safe(`${m[2]}.map(o=>{if(!o||o.kind!=='newMove')return null;const d=${look}(o.id);return d?{dmg:d.dmg,cd:d.cd,count:d.count,area:d.area,type:d.type,type2:d.type2,status:d.status,statusChance:d.statusChance,drain:d.drain,pierce:d.pierce,arch:d.arch,weather:d.weather,buff:d.buff}:null})`) : 'null';
       // 第 3 个参数是游戏的选择回调：(卡, 'reroll' | 'banish')，和点“重抽 / 放逐”按钮效果一样
-      return `(window.__pbBot&&window.__pbBot.levelUp(${m[1]},${m[2]},${stats},${m[3]}),false)`;
+      return `(window.__pbBot&&window.__pbBot.levelUp(${m[1]},${m[2]},${stats},${m[3]},${infos}),false)`;
+    } },
+  { name: '招式卡信息', re: /offerCard\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m, src) => {
+      // 记录每张 offerCard 渲染的招式归一化数值（含卡名），供引梦貘人免费课程选卡评分用
+      const look = /t\.kind===`newMove`\)\{let [\w$]+=([\w$]+)\(t\.id\)/.exec(src)?.[1];
+      const info = look ? safe(`(()=>{const o=${m[2]};if(!o||o.kind!=='newMove')return null;const d=${look}(o.id);return d?{name:d.name,dmg:d.dmg,cd:d.cd,count:d.count,area:d.area,type:d.type,type2:d.type2,status:d.status,statusChance:d.statusChance,drain:d.drain,pierce:d.pierce,arch:d.arch,weather:d.weather,buff:d.buff}:null;})()`) : 'null';
+      return `(window.__pbBot&&window.__pbBot.cardOffer&&window.__pbBot.cardOffer(${info}),false)`;
     } },
   { name: '道具选择', re: /showItemChoice\(([\w$]+),([\w$]+),[\w$]+\)\{/, at: 'end',
     cond: (m, src) => {
-      // 道具也只有 id：用游戏自己的道具信息函数（稀有度）和道具表（加成的属性）查出来
+      // 道具也只有 id：用游戏自己的道具信息函数（稀有度）和道具表（mods/max）查出来；带上当前持有数 have
       const x = /let [\w$]+=([\w$]+)\([\w$]+\),[\w$]+=[\w$]+\.player\.items\.get\([\w$]+\)\?\?0,[\w$]+=([\w$]+)\.get\(/.exec(src);
-      const info = x ? safe(`${m[2]}.map(id=>({rarity:${x[1]}(id)?.rarity??0,stats:(${x[2]}.get(id)?.mods??[]).map(q=>q.stat)}))`) : 'null';
+      const info = x ? safe(`${m[2]}.map(id=>{const d=${x[2]}.get(id);return{rarity:${x[1]}(id)?.rarity??d?.rarity??0,stats:(d?.mods??[]).map(q=>q.stat),mods:(d?.mods??[]).map(q=>({stat:q.stat,add:q.add??null,mul:q.mul??null})),max:d?.max??10,have:(${m[1]}.player.items?.get(id)??0)};})`) : 'null';
       return `(window.__pbBot&&window.__pbBot.itemChoice(${m[1]},${m[2]},${info}),false)`;
+    } },
+  { name: '喵喵商店', re: /showShop\(([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m, src) => {
+      // showShop 里可拿到 run.shop.stock 与游戏道具表（bt.get(key) → {rarity,mods,max}）；
+      // 条件表达式在该函数作用域求值，把这些道具定义一次性传给 bot.js 的 shopInfo() 做智能购买评分。
+      const body = src.slice(m.index, m.index + 8000);
+      const tb = /([\w$]+)\.get\([\w$]+\.key\)\?\.(?:max|mods)/.exec(body)?.[1];
+      const cap = /\.player\.([\w$]+)\([\w$]+\.key\)/.exec(body)?.[1];
+      const nm = /=([\w$]+)\([\w$]+\.key\),/.exec(body)?.[1];
+      const nameExpr = nm ? `(()=>{try{return ${nm}(k)?.name??k}catch{return k}})()` : 'k';
+      const stockExpr = `(__r.shop?.stock??[]).map(it=>{let have=0,max=10,can=true;try{have=__r.player?.items?.get?.(it.key)??0;const d=__TB?.get?.(it.key);max=d?.max??10;can=have<max;${cap ? `if(typeof __r.player?.${cap}==='function')can=!!__r.player.${cap}(it.key);` : ''}}catch{}return{key:it.key,price:it.price??0,sold:!!it.sold,have,max,can};})`;
+      const defsExpr = tb ? `(()=>{const defs={};const ents=typeof __TB?.entries==='function'?[...__TB.entries()]:Object.entries(__TB||{});for(const [k,d] of ents){if(!d)continue;defs[k]={name:${nameExpr},rarity:d.rarity??0,mods:(d.mods??[]).map(q=>({stat:q.stat,add:q.add??null,mul:q.mul??null})),max:d.max??10};}return defs;})()` : 'null';
+      const expr = `(()=>{const __r=${m[1]};const __TB=${tb || 'null'};const stock=${stockExpr};const defs=${defsExpr};return {stock,defs};})()`;
+      return `(window.__pbBot&&window.__pbBot.shopInfo&&window.__pbBot.shopInfo(${safe(expr)}),false)`;
     } },
   { name: '祝福选择', re: /showBlessing\(([\w$]+),[\w$]+,([\w$]+),[\w$]+,[\w$]+\)\{/, at: 'end',   // 祭坛充能完成后的祝福三选一
     cond: (m) => `(window.__pbBot&&window.__pbBot.blessing(${m[1]},${m[2]}),false)` },

@@ -12,6 +12,7 @@
   const defaults = {                             // 所有开关的默认值
     enabled: true,        // 2026-12-05 F8 总开关（挂起/恢复整个 bot，含自动开局；面板可调）
     autoMove: true,       // 自动走位（总开关：收集、躲怪都靠它）
+    pathfind: true,       // 2026-12-21 智能寻路：占用网格 + A* 绕障（宏观路由点，微观势场不变；失败自动回退）
     autoDodge: true,      // 被包围时自动滑铲脱身（Shift）
     autoJump: true,       // 自动跳跃（Space），防止被高墙卡住
     jumpMode: 'always',   // always 不停地跳 | stuck 只在卡住时跳
@@ -37,7 +38,7 @@
     autoStyle: true,      // 招式风格选择（精神利刃等招式到 4 级时）自动选第一个
     autoTera: true,       // 太晶水晶选择（Cristal Tera）自动选第一个
     autoVariant: true,    // 招式满级后的变体选择（Variante de）自动选第一个
-    autoVitEvo: true,     // 维生素进化（两种维生素满级后弹窗）：默认选第一个（进化）
+    autoVitEvo: true,     // 维生素进化（两种维生素满级后弹窗）：按效果评分自动接受进化（不选以后再说）
     autoRoute: true,      // 打完守护者后的路线之径（Caminos de la Ruta）自动选第 1 个
     autoRelic: true,      // 裂隙遗物：优先收藏(方案)/高品质，栏位满了替换最低品质
     autoMerchant: true,   // 神秘商人（nv 遭遇 rocket）：主动前往，优先选高品质道具（传说交易 > 史诗交易）
@@ -57,11 +58,13 @@
     watchMin: 2,          // 卡住多少分钟算挂了
     autoMeowth: true,     // 喵喵商店自动购物：金币 > 互动阈值才去；金币 > 全部购买阈值时全部购买+刷新循环
     meowthGold: 10000,    // 喵喵商店互动金币阈值（超过才去互动）
-    meowthAllGold: 50000, // 喵喵商店全部购买金币阈值（超过才触发全部购买+刷新循环）
+    meowthAllGold: 50000, // 喵喵商店批量购买+刷新金币阈值（超过才触发批量循环）
+    shopMinScore: 160,    // 喵喵商店智能购买评分阈值（低于不买；0 = 不限；方案内道具始终优先）
     getMeta: true,        // 局外资源（Bonk 代币、任务线索）
     getMons: true,        // 精灵：捕捉虚弱的野生精灵
     autoReleaseAlly: true, // 队伍已满时：不扔友友球、直接放生新头目；满员换人弹窗（蛋孵化/化石等）自动放生新来的
     autoPorygon: true,    // 多边兽：主动交互（交换道具）
+    autoHypno: true,      // 引梦貘人：自动领免费课程并选最优招式；用伤害占比≤8%的弱招式换课程（不花钱/不遗忘维生素）
     freeCage: true,       // 精灵：花钱解救笼子里的精灵（钱够时）
     getLoot: true,        // 地上的金币、经验、道具、招式学习器
     openFree: true,       // 免费精灵球 / 超级球
@@ -72,12 +75,28 @@
     bossAt3: true,        // 区域剩 3 分钟时去召唤首领
     portal: true,         // 有传送门就进
     autoRestart: false,   // 对局结束后自动开始下一局
+    expRepair: true,      // 大探险：回城后自动修理磨损装备
+    expRepairScope: 'equipped', // 大探险修理范围：equipped 只修已穿戴 4 槽 | all 工坊「全部修理」
+    expStartMode: 'auto', // 大探险自动下一局模式：auto 沿用上一局 | normal 普通山谷 | scav 采集者（不可用回退普通）
+    expQuickPick: true,   // 大探险：6 米内附近道具快速拾取，背包满时按价值用高价值地面装备替换低价值背包物品
+    expStartMap: 'current', // 大探险自动下一局地图：current 当前选择 | wilds 野性山谷 | safari 狩猎地带
+    expExtract: 'smart',  // 大探险撤离策略：fast 第一班就撤 | smart 满包/高价值/红夜前撤 | safe 红夜前最后一班才撤
+    expRefuge: true,      // 大探险：工坊·避难所设施自动升级（仓库/工作台/果园/电台，可负担时）
+    expExpand: true,      // 大探险：PC 格子满时自动扩容（+10 格，福币不足/达上限则跳过）
+    expEquip: true,       // 大探险基地自动穿戴装备（每槽位按游戏道具价值选最优，保留锁定中的当前装备）
+    expSell: true,        // 大探险基地 PC 自动售卖可出售战利品（游戏安全规则：保留锁定/闪光/史诗+/高价值）
+    expSellMats: false,   // 大探险自动售卖时连材料一起卖（默认关闭=保留材料）
+    expOverflowSell: true, // 大探险：PC 满且无法扩容时自动出售低价值史诗/传说装备腾格子
+    expOverflowPack: true, // 大探险：PC 溢出（临时背包）物品自动移入背包/安全口袋（清空后才能开局）
     restartDelay: 5,      // 自动下一局前等待的秒数
     maxRuns: 0,           // 最多自动刷几局（0 = 不限）
     collapsed: false,     // 面板是否折叠
+    sectionOpen: {},      // 各开关分组展开状态（标题 → true/false）
+    advOpen: false,       // 「策略参数」分组展开状态
     panelHidden: false,   // 主面板隐藏开关（F4 或在面板上点 ×；隐藏后按 F4 恢复）
     x: null, y: null,     // 面板拖动后的位置
     logPanel: true,       // 独立游戏日志面板显示开关（半透明；可拖动位置、右下角调大小）
+    logTab: 'main',       // 独立日志面板当前页签：main 游戏日志 | nav 寻路日志
     logLocked: false,     // 独立日志面板锁定：禁止拖动/缩放，背景完全透明（只留文字）
     logX: null, logY: null, logW: 300, logH: 170, // 独立日志面板位置与大小（记住）
   };
@@ -100,6 +119,23 @@
     restartAt: 0,              // 上次自动点“再来一局”的时间
     restartTimer: null,        // 等待自动下一局的计时器
     lastUse: 0, lastDodge: 0, lastUlt: 0, lastThrow: 0, lastForm: 0, lastOrb: 0, // 各动作上次触发的时间（防止连发）
+    lastExpLoot: 0, expLootLogAt: 0, lastExpExitLog: 0, // 大探险：拾取战利品/撤离点日志节流
+    expSellStep: 'idle', expSellAt: 0, expSellPending: 0, expSellCount: 0, expSellLogAt: 0, expSellIdle: false, expSellPrune: 0, // 大探险基地自动售卖状态机
+    expEquipIdle: false, expEquipStartAt: 0, expEquipStep: 'idle', expEquipAt: 0, expEquipSlot: 0, expEquipIdx: 0, expEquipTries: 0,
+    expEquipCand: null, expEquipCur: null, expEquipPlan: null, expEquipApplied: null, // 大探险基地自动穿戴状态机
+    expRepairIdle: false, expRepairStartAt: 0, expRepairStep: 'idle', expRepairAt: 0, expRepairCost: 0, expRepairMode: '', // 大探险基地自动修理状态机
+    expRepairEqStep: 'idle', expRepairEqAt: 0, expRepairEqStartAt: 0, expRepairEqSlot: '', expRepairEqName: '', expRepairEqCost: 0, expRepairEqTries: 0, expRepairEqDone: 0, expRepairEqTried: [], // 仅修已穿戴 4 槽
+    expExpandIdle: false, expExpandStartAt: 0, expExpandStep: 'idle', expExpandAt: 0, expExpandOldSlots: 0, expExpandCost: 0, expExpandStepN: 10, // 大探险基地 PC 自动扩容状态机
+    expRefugeIdle: false, expRefugeStartAt: 0, expRefugeStep: 'idle', expRefugeAt: 0, expRefugeIdx: -1, expRefugeOldLv: 0, expRefugePending: null, expRefugeCount: 0, // 避难所设施自动升级状态机
+    expFilterAt: 0, // 大探险：切回「全部」分类/清除隐藏筛选的节流
+    expOverflowIdle: false, expOverflowStep: 'idle', expOverflowAt: 0, expOverflowStartAt: 0, expOverflowNeed: 1, expOverflowPicked: [], expOverflowSeal: false, // PC 满且无法扩容时出售腾格
+    expOverflowPackIdle: false, expOverflowPackStep: 'idle', expOverflowPackAt: 0, expOverflowPackStartAt: 0, expOverflowPackDone: 0, expOverflowPackTries: 0, expOverflowPackOverCount: 0, expOverflowPackToPocket: false, expOverflowPackName: '', expOverflowPackLogAt: 0, // PC 溢出（临时背包）物品移入背包/安全口袋
+    lastExpPotion: 0, lastExpPotionLog: 0, // 大探险：自动使用药水的冷却与日志节流
+    lastExpBuff: 0, lastExpBuffLog: 0, lastExpCondLog: 0, // 大探险：强化道具/条件撤离点日志节流
+    lastExpQuick: 0, lastExpQuickLog: 0, // 大探险：背包快速拾取/价值替换节流
+    expSkipExitLogAt: 0, // 大探险：撤离点开启但按策略继续搜刮的日志节流
+    lastExpScav: false, // 上一局大探险是否为采集者模式（决定下一局点击哪个进入按钮）
+    expNextStep: 'idle', expNextAt: 0, expNextStableAt: 0, expNextLogAt: 0, expNextScav: false, expNextMapTries: 0, // 大探险：基地自动化完成后自动开启下一局
     target: '',                // 当前正在去拿的东西（面板显示）
     modalEl: null,             // 当前正在处理的弹窗元素
     modalSeen: 0,              // 这个弹窗第一次出现的时间
@@ -113,6 +149,13 @@
     merchantPicked: null,      // 已经自动选过神秘商人交易的弹窗元素（同一个弹窗只点一次）
     slowpokePicked: null,      // 已经自动选过井边的呆呆兽的弹窗元素（同一个弹窗只点一次）
     delibirdPicked: null,      // 已经自动领过信使鸟快递的弹窗元素（同一个弹窗只点一次）
+    cardInfos: new Map(),      // offerCard 渲染时记录的招式数值（卡名 → 归一化数值），用于引梦貘人课程选卡
+    hypnoEl: null,             // 当前正在处理的引梦貘人弹窗元素
+    hypnoAt: 0,                // 进入这个引梦貘人弹窗视图的时间
+    hypnoActed: false,         // 这个视图里是否已经点过一次（防止点空）
+    hypnoActAt: 0,             // 上次操作引梦貘人弹窗的时间
+    porygonEl: null,           // 当前正在处理的多边兽祭坛弹窗元素
+    porygonAt: 0,              // 进入这个多边兽祭坛弹窗的时间
     dojoEl: null,              // 当前正在处理的道场弹窗元素
     dojoAt: 0,                 // 上次操作道场弹窗的时间（等渲染/重绘）
     dojoStep: 0,               // 道场进度：0 未选挑战 / 1 已选挑战等选祝福 / 2 已选祝福待确认 / 3 已确认
@@ -121,7 +164,11 @@
     shopEl: null,              // 当前正在处理的喵喵商店弹窗元素
     shopAt: 0,                 // 上次操作喵喵商店弹窗的时间
     shopOurs: false,           // 这个喵喵商店是不是脚本互动打开的
-    shopAll: false,            // 这次喵喵商店是否进入「全部购买+刷新」循环
+    shopAll: false,            // 这次喵喵商店是否进入「批量购买+刷新」循环（保留兼容）
+    shopSmart: false,          // 这次喵喵商店是否走智能购买流程
+    shopDefs: null,            // 喵喵商店道具定义表（launcher showShop hook 传入：rarity/mods/max/name）
+    shopInfoStock: null,       // showShop hook 传入的初始库存信息（have/max/can，仅参考）
+    shopStockSig: '',          // 商店弹窗打开时的库存 key 签名（判断 DOM 卡片是否仍对应当前库存）
     shopDone: null,            // 已经处理完、等待关闭的喵喵商店弹窗元素
     lastAllyRelease: 0,        // 上次放生支援头目的时间（防连按）
     partyPicked: null,         // 已经自动放生过新队员的满员换人弹窗元素（同一个弹窗只点一次）
@@ -143,8 +190,11 @@
     sidestep: null,            // 卡太久时临时绕路的方向 { x, z, until }
     holdSpace: false,          // 脚本是不是正按着空格（滑翔用），只松开自己按的
     log: [],                   // 面板底部的最近动作记录
+    navLog: [],                // 寻路 / 卡墙绕路日志（独立日志面板的「寻路日志」页签）
   };
-  const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 80); }; // 记一条动作日志，保留最近 80 条（主面板显示前 6 条，独立日志面板显示全部）
+  const pushLog = (arr, msg) => { arr.unshift(new Date().toLocaleTimeString() + ' ' + msg); arr.length = Math.min(arr.length, 80); }; // 记一条日志，保留最近 80 条
+  const log = (msg) => pushLog(state.log, msg);       // 普通动作日志（主面板显示前 6 条，独立日志面板「游戏日志」显示全部）
+  const logNav = (msg) => pushLog(state.navLog, msg); // 寻路日志（独立日志面板「寻路日志」页签）
 
   // ==================== 【在线/排名模式检测】（始终开启，不可关闭） ====================
   // 返回 [是否允许运行, 面板上显示的状态文字]。
@@ -209,6 +259,14 @@
   //   （圈内站 15 秒得稀有或更好道具）、第 3 张「继续赶路」。
   //   太晶水晶：placeTera → addNovel(kind='nv', data={nv:'tera', model:'ruins_crystals'})，按 E 弹「Cristal Tera」选一个
   //   太晶属性（30 秒内该属性招式 +50% 伤害）；弹窗由原有 nvTera 分支按 cfg.autoTera 自动选第 1 张。
+  // ===== 大探险 / 探险模式（mode='expedition'，build mxx4lhb2 源码实证）=====
+  //   run.expedition.exits 是定时撤离点（day.windows=[150,330,510,690,870,1080]、plan[win] 决定哪个口开启；
+  //   开启后 openExit 在圈内自动 channel 15s 撤离，离开圈进度按 25%/s 衰减，出去后 out=true/lifting 起飞结束）。
+  //   crates/vaults/rooms 需按 E 开始 opening 并留在 r+1.2 内读条；vault guard=0 唤醒守卫、guard=1 等击杀、guard=2 开启。
+  //   clues 揭示 den（接近 den 46m 生成 Alpha 首领）；ground 物品要靠近按 E 拾取（game 的 pickUp/nearLoot）。
+  const EXP_SUB_CN = { crate: '火箭队宝箱', convoy: '火箭队车队宝箱', room: '火箭队房间', vault: '古代密室', clue: '线索', crater: '陨石坑',
+    den: '宝藏巢穴', exit: '撤离点', xjeep: '吉普车撤离点', xboat: '小船撤离点', xpaid: '应急出口' };
+  const EXP_E_SUBS = new Set(['crate', 'convoy', 'vault', 'room', 'clue', 'crater']); // 需要按 E 交互的探险对象
   const isMerchant = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'rocket';
   const isTablet = (o) => o?.kind === 'nv' && o.data?.nv === 'tab';
   const isSlowpoke = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'slowpoke';
@@ -217,7 +275,221 @@
   //   按 E 弹 nv-cards：1 张「打开礼物/Abrir el regalo/Open the gift」+ 取消「继续赶路」；act → novel.giveOrb()
   //   （宝珠槽 <2 给随机战斗宝珠，满了给 Pokédólares），随后 used=true。
   const isDelibird = (o) => o?.kind === 'nv' && o.data?.nv === 'enc' && o.data?.scene === 'delibird';
-  const nvLabel = (o) => isMerchant(o) ? '神秘商人' : isSlowpoke(o) ? '井边的呆呆兽' : isDelibird(o) ? '信使鸟的快递' : isTablet(o) ? '未知图腾石板' : isTera(o) ? '太晶水晶' : o.kind;
+  const nvLabel = (o) => isMerchant(o) ? '神秘商人' : isSlowpoke(o) ? '井边的呆呆兽' : isDelibird(o) ? '信使鸟的快递' : isTablet(o) ? '未知图腾石板' : isTera(o) ? '太晶水晶'
+    : o?.kind === 'exp' ? (EXP_SUB_CN[o.data?.sub] || '探险物品') : o.kind;
+  // 大探险撤离决策：fast=第一班就撤；safe=红夜前最后一班（690s）起才撤；
+  // smart=背包满/有高价值战利品（稀有度≥3 或闪光）/开过宝库或首领/背包≥75%/红夜前最后一班才撤。
+  function expShouldExtract(run, exp) {
+    if (!exp) return false;
+    const mode = cfg.expExtract || 'smart';
+    if (mode === 'fast') return true;
+    const t = run?.time || 0;
+    const night = exp.day?.night ?? 840;
+    if (mode === 'safe') return t >= night - 150;    // 红夜（840s）前最后一班窗口约 690s
+    if (t >= night - 150) return true;
+    let bagFree = null;
+    try { if (typeof exp.bagFree === 'function') bagFree = exp.bagFree(); } catch {}
+    if (bagFree === 0) return true;
+    let filled = 0, total = 0, high = false;
+    try {
+      const bag = Array.isArray(exp.bag) ? exp.bag : [];
+      total = bag.length;
+      for (const x of bag) {
+        if (!x) continue;
+        filled++;
+        const it = x.it || x;
+        if ((it.r ?? 0) >= 3 || it.sh) high = true;
+      }
+    } catch {}
+    if (high) return true;
+    try {
+      const p = exp.pocket?.it || exp.pocket;
+      if (p && ((p.r ?? 0) >= 3 || p.sh)) return true;
+    } catch {}
+    const c = exp.counts || {};
+    if ((c.trophy || 0) > 0 || (c.vault || 0) > 0 || (c.boss || 0) > 0) return true;
+    if (total > 0 && filled >= Math.max(6, Math.floor(total * 0.75))) return true;
+    return false;
+  }
+  // 下一次撤离窗口是否临近到“现在再开箱/开密室会来不及撤离”（用于阻止启动长读条动作）
+  function expWindowPressure(run, exp) {
+    if (!exp || exp.openExit || exp.out || (exp.lifting || 0) > 0) return false;
+    let nw = null;
+    try { if (typeof exp.nextWindow === 'function') nw = exp.nextWindow(); } catch {}
+    if (!nw?.exit || nw.at == null) return false;
+    const mode = cfg.expExtract || 'smart';
+    const night = exp.day?.night ?? 840;
+    const willExtract = mode === 'fast' || expShouldExtract(run, exp) || nw.at >= night - 150;
+    if (!willExtract) return false;
+    const p = run.player?.pos; if (!p) return false;
+    const d = Math.hypot(nw.exit.x - p.x, nw.exit.z - p.z);
+    const eta = d / 8 + 18;                        // 跑图时间 + 读条约 15s + 余量
+    return (nw.at - (run.time || 0)) <= eta;
+  }
+  // 大探险背包快速拾取：每 450ms 扫描 6 米内可见地面物品（等价于打开背包「En el suelo」列表），
+  // 直接调用游戏 pickUp 按价值从高到低快速拾取；背包满时找地面高价值装备与背包最低价值物品
+  // 调用 swapGroundBag 互换（对应背包界面拖拽交换，丢弃低价值拾取高价值），不碰锁定/闪光/钥匙/卡牌/复活等。
+  const EXP_RAR_CN = ['普通', '少见', '稀有', '史诗', '传说'];
+  function expIsGearItem(it) { return !!it && it.d != null; }
+  function expItemValue(it) {
+    if (!it) return 0;
+    const r = Math.max(0, Math.min(4, it.r ?? 0)), sh = it.sh ? 3 : 1;
+    if (it.d != null) {                            // 装备：稀有度/等级/闪光/耐久（与游戏价值公式同结构）
+      return [5, 13, 34, 150, 800][r] * (0.7 + (it.lv || 1) / 30) * sh *
+        (0.5 + 0.5 * Math.max(0, Math.min(100, it.d ?? 100)) / 100);
+    }
+    return [4, 10, 30, 80, 200][r] * Math.max(1, it.q ?? 1) * sh;
+  }
+  function expItemDesc(it) {
+    if (!it) return '物品';
+    const rn = EXP_RAR_CN[Math.max(0, Math.min(4, it.r ?? 0))] || '普通';
+    if (it.d != null) return `${rn} Lv.${it.lv || 1} 装备`;
+    return `${rn} 物品${(it.q ?? 1) > 1 ? `×${it.q}` : ''}`;
+  }
+  // 从 .gcell 图标 src 取物品基础 key（图标文件名 = 物品 key，如 set-silph-gem.png）
+  function expGearImgKey(cell) {
+    if (!cell) return '';
+    const img = cell.querySelector ? cell.querySelector('img') : null;
+    const src = (img && (img.getAttribute('src') || img.src)) || '';
+    try { return decodeURIComponent(src.split('?')[0].split('/').pop() || '').replace(/\.[^.]+$/, ''); } catch { return ''; }
+  }
+  // 套装物品 key 以 set- 开头（set-rocket-*/set-silph-*/set-dojo-*，build mxx4lhb2 源码实证）
+  function expIsSetGearCell(cell) { return /^set-/.test(expGearImgKey(cell)); }
+  // 背包可空位（优先用游戏 exp.bagFree，读不到再数空格）
+  function expBagFreeSlots(exp) {
+    try {
+      if (typeof exp?.bagFree === 'function') {
+        const n = exp.bagFree();
+        if (Number.isFinite(n)) return Math.max(0, n);
+      }
+    } catch {}
+    const bag = Array.isArray(exp?.bag) ? exp.bag : [];
+    return bag.filter((x) => !x).length;
+  }
+  // 背包里最低价值且可被地面装备替换的物品（排除锁定/闪光/套装/钥匙/卡牌/TM/化石/复活/保险物品）
+  function expBagLowItem(exp) {
+    const bag = Array.isArray(exp?.bag) ? exp.bag : [];
+    let low = null;
+    for (let k = 0; k < bag.length; k++) {
+      const x = bag[k], it = x?.it; if (!it) continue;
+      const b = it.b || '';
+      if (it.lk || it.sh || /^key-|^card-|^tm-|^set-|fossil/.test(b) || b === 'revive') continue;
+      try { if (Array.isArray(exp.ins) && exp.ins.includes(x.id)) continue; } catch {}
+      const v = expItemValue(it);
+      if (!low || v < low.v) low = { i: k, v, it };
+    }
+    return low;
+  }
+  // 地面装备是否值得替换背包最低价值物品（需明显更值钱：> 旧值×1.1+1）
+  function expSwapGain(it, low) {
+    if (!low || !expIsGearItem(it) || (it.d ?? 100) <= 0) return 0;
+    const v = expItemValue(it);
+    return v > low.v * 1.1 + 1 ? v : 0;
+  }
+  function expQuickPickTick(run, now) {
+    const exp = run?.expedition;
+    if (!cfg.enabled || !cfg.expQuickPick || !exp || exp.out || (exp.lifting || 0) > 0) return;
+    if (now - (state.lastExpQuick || 0) < 450) return;
+    const p = run.player?.pos; if (!p) return;
+    const listGrounds = () => {
+      try {
+        if (typeof exp.groundList === 'function') return exp.groundList();
+        return (exp.ground || []).filter((g) => { try { return !exp.lootShown || exp.lootShown(g); } catch { return true; } });
+      } catch { return []; }
+    };
+    const near = listGrounds().filter((g) => g && g.inv?.it && g.landed && !g.keep && !g.pack && Math.hypot(g.x - p.x, g.z - p.z) < 6);
+    state.lastExpQuick = now;
+    if (!near.length) return;
+    near.sort((a, b) => expItemValue(b.inv.it) - expItemValue(a.inv.it));
+    let picked = 0;
+    const fitsFn = typeof exp.fits === 'function' ? exp.fits.bind(exp) : null;
+    const pickUpFn = typeof exp.pickUp === 'function' ? exp.pickUp.bind(exp) : null;
+    let bagFree = expBagFreeSlots(exp);
+    if (pickUpFn) {
+      for (const g of near) {
+        const it = g.inv?.it; if (!it) continue;
+        if (fitsFn) { let okFit = false; try { okFit = !!fitsFn(it); } catch { okFit = true; } if (!okFit) continue; }
+        // 容量保护：最后 1-2 格留给高稀有度/闪光装备，不自动吸走低价值杂物
+        if (expIsGearItem(it) && bagFree <= 2) {
+          const rr = it.r ?? 0;
+          if (bagFree <= 1 && rr < 2 && !it.sh) continue;
+          if (bagFree === 2 && rr < 1 && !it.sh) continue;
+        }
+        let ok = false; try { ok = !!pickUpFn(g); } catch {}
+        if (ok) { picked++; bagFree = Math.max(0, bagFree - 1); if (bagFree === 0) break; }
+      }
+    }
+    if (picked && now - (state.lastExpQuickLog || 0) > 2000) {
+      state.lastExpQuickLog = now;
+      log(`大探险：背包快速拾取 ${picked} 件附近物品`);
+    }
+    // 背包满时按价值替换：地面高价值装备 ↔ 背包最低价值可丢弃物品
+    if (typeof exp.swapGroundBag !== 'function') return;
+    bagFree = expBagFreeSlots(exp);
+    if (bagFree > 0) return;                       // 还有空格：pickUp 已自动放入
+    for (let turn = 0; turn < 4; turn++) {
+      const low = expBagLowItem(exp);
+      if (!low) break;
+      let bestG = null, bestV = 0;
+      for (const g of listGrounds()) {
+        if (!g || !g.inv?.it || !g.landed || g.keep || g.pack) continue;
+        if (Math.hypot(g.x - p.x, g.z - p.z) >= 6) continue;
+        const v = expSwapGain(g.inv.it, low);
+        if (v > bestV) { bestV = v; bestG = g; }
+      }
+      if (!bestG) break;
+      const incoming = bestG.inv.it;
+      let ok = false;
+      try { ok = !!exp.swapGroundBag(bestG, low.i); } catch {}
+      if (!ok) break;
+      log(`大探险：背包已满，丢弃低价值「${expItemDesc(low.it)}」（价值 ${Math.round(low.v)}）→ 拾取高价值「${expItemDesc(incoming)}」（价值 ${Math.round(bestV)}）`);
+      if (expBagFreeSlots(exp) > 0) break;
+    }
+  }
+  function expWeight(run, o) {                   // 大探险互动对象权重（撤离点/应急出口由专门的撤离处理，不占普通候选）
+    const exp = run?.expedition;
+    if (!exp || exp.out || (exp.lifting || 0) > 0) return 0;
+    if (o.data?.hide || o.data?.opening) return 0;
+    const hp = run.player.hp / run.player.maxHp;
+    // 撤离窗口临近时不再开始开箱/密室等长读条动作（clue/crater 是即时交互不受影响）
+    const sub0 = o.data?.sub;
+    if ((sub0 === 'crate' || sub0 === 'room' || sub0 === 'vault' || sub0 === 'den') && expWindowPressure(run, exp)) return 0;
+    // 区域噪音过高且血量不满时避免再触发噪音/精英潮（不主动开箱/密室/房间）
+    if ((sub0 === 'crate' || sub0 === 'room' || sub0 === 'vault') && hp < 0.65) {
+      let noise = 0;
+      try { if (typeof exp.ext?.noiseNow === 'function') noise = exp.ext.noiseNow(); } catch {}
+      if (noise >= 0.85) return 0;
+    }
+    switch (o.data?.sub) {
+      case 'crate': return o.data?.convoy ? 24 : 16 + Math.min(3, o.data?.tier || 1);   // 火箭队宝箱：免费战利品
+      case 'room': {                                                                  // 火箭队房间：锁着时要有钥匙/万能钥匙
+        if (o.data?.locked) {
+          let has = false;
+          try { has = !!(exp.carries?.(o.data.key) || exp.carries?.('key-master')); } catch {}
+          if (!has) return 0;
+        }
+        return 20;
+      }
+      case 'vault': {                                                                 // 古代密室：guard=0 唤醒守卫(需血量)，guard=1 等击杀，guard=2 直接开
+        const g = o.data?.guard ?? 0;
+        if (g === 1) return 0;
+        if (g === 0) return hp > 0.55 ? 18 : 0;
+        return 24;
+      }
+      case 'clue': {                                                                  // 线索：巢穴已现身/首领已打完则不再捡
+        const ext = exp.ext;
+        if (ext?.bossDown || (ext?.den && !ext.den.data?.hide)) return 0;
+        return 13;
+      }
+      case 'crater': return 16;                                                       // 陨石坑碎片
+      case 'den': {                                                                   // 宝藏巢穴：靠近触发 Alpha 首领；打完后不再去
+        const ext = exp.ext;
+        if (!ext || ext.den?.data?.hide || ext.bossDown) return 0;
+        return hp > 0.5 ? 15 : 0;
+      }
+      default: return 0;                                                              // exit / xjeep / xboat / xpaid 由撤离逻辑处理
+    }
+  }
   function objectWeight(run, o) {                // 地图互动物的权重（0 = 不碰）
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // 已经用过的跳过（传送门除外）
     const seen = state.visited.get(o);                        // 脚本互动过的：NPC 类这一区不再去；传送门 20 秒后再试；
@@ -256,13 +528,14 @@
       case 'nest': return cfg.useNpc ? 14 : 0;                                  // 巢穴：选第一个
       case 'slots': return cfg.useNpc ? 6 : 0;                                  // 老虎机：转一次就走
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0; // 化石（翼龙）：选第二个选项                    // 化石：花最大血量复活，血多才去
-      case 'hypno': return cfg.useNpc ? 6 : 0;                                  // 催眠貘：打开后直接点“完成”，不忘招式
+      case 'hypno': return cfg.useNpc && cfg.autoHypno !== false ? 6 : 0;      // 引梦貘人：自动领免费课程 / 用弱招式换课程（独立开关 autoHypno）
       case 'nv': return isMerchant(o) ? (cfg.autoMerchant ? 16 : 0)              // 神秘商人：主动前往（史诗/传说道具交易）
         : isSlowpoke(o) ? (cfg.autoSlowpoke ? 16 : 0)                            // 井边的呆呆兽：主动前往（默认选第 1 个，不可选则选第 2 个）
         : isDelibird(o) ? (cfg.autoDelibird ? 16 : 0)                            // 信使鸟的快递：主动前往（打开礼物领宝珠/金币）
         : isTablet(o) ? (cfg.autoTablet ? 16 : 0)                                // 未知图腾石板：主动拾取
         : isTera(o) ? (cfg.autoTera ? 14 : 0)                                    // 太晶水晶：主动前往按 E 交互（弹窗按 autoTera 选第 1 个属性）
         : 0;                                                                     // 其它 nv 不碰
+      case 'exp': return expWeight(run, o);                                     // 大探险 / 探险模式掉落的宝箱/密室/线索/巢穴
       default: return 0;                         // 爬塔/远征模式专用的东西不碰
     }
   }
@@ -270,6 +543,318 @@
   const NEEDS_STAY = new Set(['altar']);         // 这些要站在圈里等，不是按 E
   const WALK_ONLY = new Set(['bonk']);           // 这些走过去碰到就自动捡，不用按 E
   const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // 用了不会消失的，一区只去一次
+
+  // ==================== 智能寻路（占用网格 + A*） ====================
+  // 目标名称中文化表（寻路日志/面板当前目标共用）
+  const KIND_CN = { candy: '神奇糖果', chestkey: '宝箱钥匙', coin: '金币', xp: '经验', heal: '回血', magnet: '磁铁', bomb: '炸弹', repel: '喷雾',
+    bonk: 'Bonk 代币', freechest: '超级球', chest: '精灵球', cage: '笼中精灵', berry: '浆果', rock: '岩石', snorlax: '卡比兽', altar: '祭坛',
+    challenge: '挑战祭坛', boss: '召唤首领', shrine: '召唤首领', portal: '传送门', cursed: '诅咒祭坛', cursedchest: '诅咒球', greed: '耿鬼祭坛', rhydon: '钻角犀兽',
+    meowth: '喵喵商店', slots: '老虎机', ditto: '百变怪', hypno: '引梦貘人', porygon: '多边兽', dojo: '道场', nest: '巢穴', bill: 'Bill 融合机', fossil: '化石', nv: '遭遇事件', exp: '探险物品' };
+  const cn = (k) => {
+    const s = String(k ?? '');
+    const suffix = s.endsWith('（寻路）') ? '（寻路）' : '';
+    const base = suffix ? s.slice(0, -suffix.length) : s;
+    return (KIND_CN[base] || (base.startsWith('tm-') ? '招式学习器' : base)) + suffix;
+  };
+  // 2026-12-21：宏观 A* 路点 + 微观势场走位。游戏地形对象在不同 build 下字段不稳定，
+  //   所以障碍来源以“移动反馈学习”为兜底：想走却几乎没位移 → 前方格子置信度 +1，
+  //   连续 2 次确认 blocked；正常走过 → 清除该格。每局重置；任何失败（预算/无解/关闭开关）
+  //   都回退到原来的直线势场，不影响游戏。
+  const nav = (() => {
+    const CELL = 1.0, MAX_EXPAND = 1400, BUDGET_EXPAND = 700, BLOCK_TTL = 15000, BAN_MS = 6000;
+    const key = (cx, cz) => cx + ',' + cz;
+    const toCell = (v) => Math.floor(v / CELL);
+    const cellOf = (x, z) => [toCell(x), toCell(z)];
+    const center = (cx, cz) => [cx * CELL + CELL / 2, cz * CELL + CELL / 2];
+    const blocked = new Map();     // key -> { n: 连续受阻次数, at: 最近观察时间 }
+    const banned = new Map();      // label@x,z -> 解禁时间
+    const cache = new Map();       // 路径距离缓存 key -> { len, at, ver }
+    let version = 0;               // blocked 变化版本号（路径/缓存失效依据）
+    let lim = 0;                   // walkLim（有限时用于边界判定）
+    let path = null;               // { tx, tz, wp: [[x,z],...], i, at, ver }
+    let failAt = 0, failKey = '';  // 上次寻路失败节流
+    let lastBanLog = 0, lastDetourLog = 0, lastBlockLog = 0, lastDirectLog = 0;
+    let lastTargetLog = { key: '', label: '', at: 0 }; // 目标选择决策日志：只在目标变化时记，节流防刷屏
+    let lastObs = { x: 0, z: 0, at: 0, cmdX: 0, cmdZ: 0 };
+
+    function reset(run) {
+      blocked.clear(); banned.clear(); cache.clear(); path = null; failAt = 0; failKey = ''; version++;
+      lastObs = { x: 0, z: 0, at: 0, cmdX: 0, cmdZ: 0 };
+      lastTargetLog = { key: '', label: '', at: 0 }; lastBlockLog = 0; lastDirectLog = 0; lastDetourLog = 0;
+      try { lim = run?.terrain?.walkLim || 0; if (!(lim > 0) || lim > 1e5) lim = 0; } catch { lim = 0; }
+    }
+    const isBlockedCell = (cx, cz) => {
+      const b = blocked.get(key(cx, cz));
+      return !!(b && b.n >= 2 && performance.now() - b.at < BLOCK_TTL);
+    };
+    function blockedAt(x, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return true;
+      if (lim && (Math.abs(x) > lim || Math.abs(z) > lim)) return true;
+      const [cx, cz] = cellOf(x, z);
+      return isBlockedCell(cx, cz);
+    }
+    function clearCell(cx, cz) { if (blocked.delete(key(cx, cz))) { version++; path = null; } }
+    function markFreeLine(x1, z1, x2, z2) {
+      const dx = x2 - x1, dz = z2 - z1, d = Math.hypot(dx, dz);
+      const steps = Math.max(1, Math.ceil(d / (CELL * 0.5)));
+      for (let i = 0; i <= steps; i++) {
+        const [cx, cz] = cellOf(x1 + dx * i / steps, z1 + dz * i / steps);
+        clearCell(cx, cz);
+      }
+    }
+    function noteBlocked(x, z, hard = false) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      const [cx, cz] = cellOf(x, z);
+      const k = key(cx, cz), now = performance.now();
+      let b = blocked.get(k);
+      if (!b) { b = { n: 0, at: now }; blocked.set(k, b); }
+      const was = b.n >= 2;
+      b.n = hard ? Math.max(2, b.n + 1) : b.n + 1;
+      b.at = now;
+      if (!was && b.n >= 2) {
+        version++; path = null;
+        if (now - lastBlockLog > 2000) { lastBlockLog = now; logNav(`决策：检测到障碍 → 标记格子 (${cx}, ${cz})`); }
+      }
+      if (hard) { version++; path = null; }
+    }
+    // 移动反馈：每 ~450ms 检查“命令方向 vs 实际位移”
+    function observe(pos, cmdX, cmdZ, now) {
+      if (!pos) return;
+      const o = lastObs;
+      o.cmdX = cmdX || 0; o.cmdZ = cmdZ || 0;
+      if (!o.at) { o.x = pos.x; o.z = pos.z; o.at = now; return; }
+      if (now - o.at < 450) return;
+      const dt = now - o.at, moved = Math.hypot(pos.x - o.x, pos.z - o.z);
+      const cl = Math.hypot(o.cmdX, o.cmdZ);
+      if (cl > 0.2) {
+        const ux = o.cmdX / cl, uz = o.cmdZ / cl;
+        if (moved < 0.35 && dt >= 400) {
+          noteBlocked(pos.x + ux * 1.2, pos.z + uz * 1.2);
+          noteBlocked(o.x + ux * 1.2, o.z + uz * 1.2);
+        } else if (moved > 0.8) markFreeLine(o.x, o.z, pos.x, pos.z);
+      } else if (moved > 0.8) markFreeLine(o.x, o.z, pos.x, pos.z);
+      o.x = pos.x; o.z = pos.z; o.at = now;
+    }
+    function los(x1, z1, x2, z2) {
+      const dx = x2 - x1, dz = z2 - z1, d = Math.hypot(dx, dz);
+      if (d < 1e-3) return true;
+      const steps = Math.max(1, Math.ceil(d / (CELL * 0.5)));
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        if (blockedAt(x1 + dx * t, z1 + dz * t)) return false;
+      }
+      return true;
+    }
+    function nearestFree(cx, cz, r = 3) {
+      if (!isBlockedCell(cx, cz)) return [cx, cz];
+      for (let rad = 1; rad <= r; rad++) {
+        for (let dx = -rad; dx <= rad; dx++) for (let dz = -rad; dz <= rad; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== rad) continue;
+          const nx = cx + dx, nz = cz + dz;
+          if (lim && (Math.abs(nx * CELL) > lim || Math.abs(nz * CELL) > lim)) continue;
+          if (!isBlockedCell(nx, nz)) return [nx, nz];
+        }
+      }
+      return [cx, cz];
+    }
+    // A*（8 邻域、Octile 启发、禁止斜穿墙角、限制扩展数）
+    function astar(sx, sz, tx, tz, maxExpand) {
+      const [scx, scz] = nearestFree(...cellOf(sx, sz));
+      const [rcx, rcz] = cellOf(tx, tz);
+      if (lim && (Math.abs(tx) > lim || Math.abs(tz) > lim)) return { fail: 'nopath' };
+      if (isBlockedCell(rcx, rcz)) return { fail: 'blocked' };
+      let freeNbr = 0;                          // 目标被障碍四面包围 → 直接判定不可达（不用行动态搜索）
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = rcx + dx, nz = rcz + dz;
+        if (lim && (Math.abs(nx * CELL) > lim || Math.abs(nz * CELL) > lim)) continue;
+        if (!isBlockedCell(nx, nz)) { freeNbr++; break; }
+      }
+      if (!freeNbr) return { fail: 'blocked' };
+      const [gcx, gcz] = nearestFree(rcx, rcz, 2);
+      if (scx === gcx && scz === gcz) return { cells: [[scx, scz]] };
+      const pad = 24;
+      let minX = Math.min(scx, gcx) - pad, maxX = Math.max(scx, gcx) + pad;
+      let minZ = Math.min(scz, gcz) - pad, maxZ = Math.max(scz, gcz) + pad;
+      if (lim) {
+        const lo = toCell(-lim) + 1, hi = toCell(lim) - 1;
+        minX = Math.max(minX, lo); maxX = Math.min(maxX, hi);
+        minZ = Math.max(minZ, lo); maxZ = Math.min(maxZ, hi);
+      }
+      const sk = key(scx, scz), gk = key(gcx, gcz);
+      const gScore = new Map([[sk, 0]]), came = new Map(), closed = new Set();
+      const heap = [];
+      const push = (o) => {
+        heap.push(o); let i = heap.length - 1;
+        while (i > 0) { const p = (i - 1) >> 1; if (heap[p].f <= o.f) break; heap[i] = heap[p]; i = p; }
+        heap[i] = o;
+      };
+      const pop = () => {
+        const top = heap[0], last = heap.pop();
+        if (heap.length) {
+          let i = 0; const n = heap.length;
+          while (true) {
+            let l = i * 2 + 1; if (l >= n) break;
+            const r = l + 1;
+            const c = r < n && heap[r].f < heap[l].f ? r : l;
+            if (heap[c].f >= last.f) break;
+            heap[i] = heap[c]; i = c;
+          }
+          heap[i] = last;
+        }
+        return top;
+      };
+      const h = (cx, cz) => { const ax = Math.abs(cx - gcx), az = Math.abs(cz - gcz); return Math.max(ax, az) + (Math.SQRT2 - 1) * Math.min(ax, az); };
+      push({ f: h(scx, scz), k: sk, x: scx, z: scz });
+      const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+      let expand = 0, reached = false;
+      while (heap.length) {
+        const cur = pop();
+        if (closed.has(cur.k)) continue;
+        closed.add(cur.k);
+        if (++expand > maxExpand) return { fail: 'budget' };
+        if (cur.k === gk) { reached = true; break; }
+        const g0 = gScore.get(cur.k);
+        for (const [dx, dz, cost] of dirs) {
+          const nx = cur.x + dx, nz = cur.z + dz;
+          if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
+          if (isBlockedCell(nx, nz)) continue;
+          if (dx && dz && (isBlockedCell(cur.x + dx, cur.z) || isBlockedCell(cur.x, cur.z + dz))) continue;
+          const nk = key(nx, nz);
+          if (closed.has(nk)) continue;
+          const ng = g0 + cost;
+          const old = gScore.get(nk);
+          if (old !== undefined && old <= ng) continue;
+          gScore.set(nk, ng); came.set(nk, cur.k);
+          push({ f: ng + h(nx, nz), k: nk, x: nx, z: nz });
+        }
+      }
+      if (!reached) return { fail: 'nopath' };
+      const cells = [];
+      let k = gk;
+      for (let guard = 0; k && guard < 5000; guard++) {
+        const [cx, cz] = k.split(',').map(Number);
+        cells.push([cx, cz]);
+        if (k === sk) break;
+        k = came.get(k);
+      }
+      cells.reverse();
+      return { cells };
+    }
+    function smooth(x, z, tx, tz, cells) {
+      const pts = [[x, z], ...cells.slice(1).map(([cx, cz]) => center(cx, cz))];
+      if (pts.length > 1) pts[pts.length - 1] = [tx, tz];
+      const out = [];
+      let i = 0;
+      while (i < pts.length - 1) {
+        let j = pts.length - 1;
+        while (j > i + 1 && !los(pts[i][0], pts[i][1], pts[j][0], pts[j][1])) j--;
+        if (j === i) j = i + 1;
+        out.push(pts[j]);
+        i = j;
+      }
+      return out;
+    }
+    function lenOf(x, z, tx, tz, cells) {
+      const pts = [[x, z], ...cells.slice(1).map(([cx, cz]) => center(cx, cz)), [tx, tz]];
+      let len = 0;
+      for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      return len;
+    }
+    function ban(tx, tz, label, now) {
+      const bk = (label || '') + '@' + Math.round(tx / 2) + ',' + Math.round(tz / 2);
+      banned.set(bk, now + BAN_MS);
+      if (now - lastBanLog > 5000) {
+        lastBanLog = now;
+        logNav(`寻路：到不了「${cn(label || '目标')}」，暂时放弃（${Math.round(BAN_MS / 1000)} 秒）`);
+      }
+    }
+    function isBanned(x, z, label, now) {
+      const bk = (label || '') + '@' + Math.round(x / 2) + ',' + Math.round(z / 2);
+      const until = banned.get(bk);
+      if (until === undefined) return false;
+      if (now < until) return true;
+      banned.delete(bk);
+      return false;
+    }
+    // 目标路径距离：直线可达 → 欧氏；否则 A*。返回 Infinity = 到不了，null = 预算不足/未知，number = 距离
+    function pathLen(x, z, tx, tz, now, label) {
+      const d = Math.hypot(tx - x, tz - z);
+      if (los(x, z, tx, tz)) return d;
+      const ck = key(...cellOf(x, z)) + '>' + key(...cellOf(tx, tz));
+      const c = cache.get(ck);
+      if (c && c.ver === version && now - c.at < 600) return c.len;
+      const res = astar(x, z, tx, tz, BUDGET_EXPAND);
+      let len;
+      if (res.cells) len = lenOf(x, z, tx, tz, res.cells);
+      else if (res.fail === 'blocked' || res.fail === 'nopath') { len = Infinity; ban(tx, tz, label, now); }
+      else len = null;
+      cache.set(ck, { len, at: now, ver: version });
+      if (cache.size > 400) for (const [k, v] of cache) if (now - v.at > 2000) cache.delete(k);
+      return len;
+    }
+    // 朝目标的下一步路由方向：直线可达/未启用 → null（调用方走原直线）；需要绕行 → [ux, uz]
+    function routeDir(x, z, tx, tz, now, label, force = false) {
+      if (!cfg.pathfind) return null;
+      const d = Math.hypot(tx - x, tz - z);
+      if (d < 0.8) return null;
+      if (los(x, z, tx, tz)) {
+        if (path && now - lastDirectLog > 2000) { lastDirectLog = now; logNav(`决策：直线可达「${cn(label || '目标')}」→ 直接前往`); }
+        path = null;
+        return null;
+      }
+      const tk = Math.round(tx / 2) + ',' + Math.round(tz / 2);
+      if (!force && failKey === tk && now - failAt < 400) return null;
+      const p = path;
+      const movedT = !!p && (Math.abs(p.tx - tx) > 1.5 || Math.abs(p.tz - tz) > 1.5);
+      if (force || !p || (movedT && now - p.at > 250) || p.ver !== version || now - p.at > 450) {
+        const res = astar(x, z, tx, tz, MAX_EXPAND);
+        if (!res.cells) {
+          path = null; failAt = now; failKey = tk;
+          if (res.fail === 'blocked' || res.fail === 'nopath') ban(tx, tz, label, now);
+          return null;
+        }
+        const wp = smooth(x, z, tx, tz, res.cells);
+        if ((!p || force || movedT) && wp.length && now - lastDetourLog > 2000) {
+          lastDetourLog = now;
+          const plen = lenOf(x, z, tx, tz, res.cells);
+          logNav(`决策：路径规划「${cn(label || '目标')}」→ 绕行（直线 ${d.toFixed(1)}m，寻路 ${plen.toFixed(1)}m，${wp.length} 个路点）`);
+        }
+        path = { tx, tz, wp, i: 0, at: now, ver: version };
+      }
+      if (!path || !path.wp.length) return null;
+      while (path.i < path.wp.length - 1 && Math.hypot(path.wp[path.i][0] - x, path.wp[path.i][1] - z) < 0.9) path.i++;
+      const w = path.wp[path.i], dx = w[0] - x, dz = w[1] - z, dl = Math.hypot(dx, dz);
+      if (dl < 0.15) return null;
+      return [dx / dl, dz / dl];
+    }
+    // 局部避障：合成方向若指向 blocked 格，旋转到最近的安全方向（无 blocked 时原样返回）
+    function avoidBlocked(x, z, dx, dz, radius = 1.1) {
+      if (!cfg.pathfind) return [dx, dz];
+      const len = Math.hypot(dx, dz);
+      if (!(len > 1e-3)) return [dx, dz];
+      const ux = dx / len, uz = dz / len;
+      for (const a of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, Math.PI * 3 / 4, -Math.PI * 3 / 4]) {
+        const c = Math.cos(a), s = Math.sin(a);
+        const vx = ux * c - uz * s, vz = uz * c + ux * s;
+        if (!blockedAt(x + vx * radius, z + vz * radius) && !blockedAt(x + vx * radius * 2, z + vz * radius * 2)) {
+          return [vx * len, vz * len];
+        }
+      }
+      return [dx, dz];
+    }
+    // 目标选择决策日志（寻路日志页签）：同一目标不重复记；同类目标切换 5 秒最多记一次，异类目标 1 秒节流
+    function decision(label, x, z, detail) {
+      const now = performance.now();
+      const nm = cn(label || '目标');
+      const k = nm + '@' + Math.round(x / 2) + ',' + Math.round(z / 2);
+      if (k === lastTargetLog.key) return;
+      const sameKind = nm === lastTargetLog.label;
+      if (lastTargetLog.key && now - lastTargetLog.at < (sameKind ? 5000 : 1000)) return; // 同类目标切换（如连续捡金币）5 秒最多记一次
+      lastTargetLog = { key: k, label: nm, at: now };
+      logNav(`决策：选中目标「${nm}」${detail ? '（' + detail + '）' : ''}`);
+    }
+    return { reset, observe, blockedAt, noteBlocked, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision };
+  })();
 
   // ==================== 自动走位（收集 + 躲怪） ====================
   let wander = Math.random() * Math.PI * 2;      // 附近没东西时随机游走的方向（弧度），初始随机
@@ -289,6 +874,10 @@
         const ax = p.x + ux * ahead, az = p.z + uz * ahead;
         if (Math.abs(ax) > 0.92 * lim || Math.abs(az) > 0.92 * lim) t += 5;
       }
+      if (cfg.pathfind) {                                               // 已知障碍格也避开
+        if (nav.blockedAt(p.x + ux * 2, p.z + uz * 2)) t += 8;
+        else if (nav.blockedAt(p.x + ux * 4, p.z + uz * 4)) t += 3;
+      }
       if (en) for (let i = 0; i < en.n; i++) {                          // 这个方向上的怪：越近越正对越糟
         if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue;
         const ex = en.x[i] - p.x, ez = en.z[i] - p.z, d = Math.hypot(ex, ez);
@@ -304,6 +893,9 @@
     const p = run.player?.pos;                   // 玩家位置（地面是 x-z 平面）
     const en = run.enemies;                      // 敌人池：一组按下标对齐的数组（x[i]、z[i]、alive[i]…）
     if (!p || !en) return null;                  // 还没加载好就不动
+    const exp = run.expedition;                  // 大探险 / 探险模式状态（mode='expedition'），普通局为 null
+    const expLeaving = !!(exp && (exp.out || (exp.lifting || 0) > 0)); // 正在撤离/起飞升空阶段
+    if (expLeaving) return null;                 // 已开始撤离/起飞：原地不动，等结算
     // ===== 2026-12-19 新裂隙机制（build mxtfzndz 源码实证）=====
     //   openOnMap() 直接在当前地图 startField()（field.tear，不再进入独立裂隙地图）：
     //   波次刷在玩家周围（spawnWave 用 player.pos），Alpha 落在撕裂口（玩家离口 >40 米则落在玩家附近），
@@ -347,13 +939,14 @@
     // 2026-12-04：boss 在场时不抓宝可梦——原 capturing 分支(line 449)会把"打首领"forced 覆盖成扔球，boss 召唤出来却跑去抓怪。
     //   boss 沙/局是抓怪的 2.5~4 倍，优先打 boss。裂隙头目(alpha)除外：它就在当前场里，打着不影响。
     const bossInField = run.boss?.alive && run.boss.bossIndex >= 0;
-    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || amigoIdx >= 0 || alphaIdx >= 0) && (run.stageTime || 0) < 565;
+    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || amigoIdx >= 0 || alphaIdx >= 0) && (exp || (run.stageTime || 0) < 565);
     const bossIdx = run.boss?.alive ? run.boss.bossIndex : -1;                      // 场上的首领
     let rx = 0, rz = 0, danger = 0, close = 0;   // rx/rz：躲避推力；danger：危险程度；close：贴身敌人数
     let nearD = Infinity, nx = 0, nz = 0;        // 最近敌人的距离，以及指向它的方向
     const R = 10;                                // 10 米内的敌人会产生躲避推力
     const foes = [];                             // 附近敌人坐标（给目标算“周围有多少怪”用）
     const hunts = [];                            // 值得主动去打的宝可梦：[下标, 权重, 名称, 保持距离]
+    const expThief = exp?.ext?.thief || null;    // 大探险小偷 Meowth：偷走物品后优先追回
     for (let i = 0; i < en.n; i++) {             // 遍历敌人池
       if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue; // 跳过：空槽、正在死亡、被魅惑（友方）的
       const dx = p.x - en.x[i], dz = p.z - en.z[i];                         // 从敌人指向玩家
@@ -362,7 +955,9 @@
       if (i === capIdx || i === amigoIdx) continue; // 要扔球的那只不躲
       // 要击杀的宝可梦（游戏给敌人打的标记）：捕捉目标 128、闪光 2048、宝藏怪 16384、精英 1 / 头目 2 / 图腾 4096
       const f = en.flags?.[i] || 0;
-      if (cfg.hunt && i === capFight) hunts.push([i, 9.5, '打虚弱再抓', 5]);
+      if (cfg.hunt && expThief && expThief.i === i && (!expThief.gen || !en.gen || en.gen[i] === expThief.gen)) {
+        hunts.push([i, 20, '追回小偷', 5]);
+      } else if (cfg.hunt && i === capFight) hunts.push([i, 9.5, '打虚弱再抓', 5]);
       else if (riftMobs.has(i)) {                // 裂隙波次怪：中等偏高权重，顺路打（不压过附近的普通地图目标）
         if (cfg.fight || cfg.hunt) hunts.push([i, Math.max(0, cfg.fightW) + 2, '裂隙波次怪', cfg.fightDist]);
       } else if (cfg.hunt) {
@@ -398,6 +993,63 @@
       return [ux, uz];
     }
 
+    // ---- 大探险撤离点已开启：按撤离策略决定是否进圈（游戏在圈内自动累积 channel，离开会按 25%/s 衰减）----
+    if (exp && !expLeaving && exp.openExit && !expShouldExtract(run, exp)) {
+      if (performance.now() - (state.expSkipExitLogAt || 0) > 15000) {
+        state.expSkipExitLogAt = performance.now();
+        log(`大探险：撤离点已开启，按策略（${cfg.expExtract || 'smart'}）继续搜刮，暂不撤离`);
+      }
+    }
+    if (exp && !expLeaving && exp.openExit && expShouldExtract(run, exp)) {
+      const oe = exp.openExit, ring = oe.r || 6;
+      if (performance.now() - (state.lastExpExitLog || 0) > 5000) {
+        state.lastExpExitLog = performance.now();
+        log(`大探险：撤离点已开启，进圈读条 ${Math.round(exp.channelNeed || 15)} 秒撤离`);
+      }
+      const dx = oe.x - p.x, dz = oe.z - p.z, d = Math.hypot(dx, dz) || 1;
+      let gx = 0, gz = 0;
+      if (d > 1.2) { gx = dx / d * 1.5; gz = dz / d * 1.5; }
+      const av = Math.hypot(rx, rz);             // 圈中心附近允许小幅躲怪
+      if (av > 1e-3) { const kk = Math.min(1, av) * (d > ring * 0.5 ? 0.2 : 0.55); gx += rx / av * kk; gz += rz / av * kk; }
+      if (d > ring * 0.55) {                     // 快被推/拉出圈：强行往中心拉回
+        const k2 = (d - ring * 0.55) * 2.2;
+        gx += dx / d * k2; gz += dz / d * k2;
+      }
+      const ch = Math.min(1, (exp.channel || 0) / (exp.channelNeed || 15));
+      state.target = `撤离点（${Math.round(ch * 100)}%）`;
+      const gl = Math.hypot(gx, gz);
+      return gl > 0.05 ? [gx / gl, gz / gl] : null;
+    }
+    // ---- 大探险：没有开放定时撤离点时，可利用免费的越野车/小船条件撤离点（付费出口跳过）----
+    if (exp && !expLeaving && !exp.openExit && expShouldExtract(run, exp)) {
+      let bestC = null, bestD = Infinity;
+      for (const c of exp.ext?.conds || []) {
+        if (!c || (c.via !== 'jeep' && c.via !== 'boat')) continue; // 仅免费条件；xpaid 不碰
+        if (c.spent || c.jammed || !c.it || c.it.used) continue;
+        let ok = false;
+        try { ok = !!exp.ext.condOk?.(c)?.ok; } catch {}
+        if (!ok) continue;
+        const d = Math.hypot(c.it.x - p.x, c.it.z - p.z);
+        if (d < bestD) { bestD = d; bestC = c; }
+      }
+      if (bestC) {
+        const o = bestC.it, ring = 6; // 游戏 activeCond 判定半径 TO=6
+        if (performance.now() - (state.lastExpCondLog || 0) > 10000) {
+          state.lastExpCondLog = performance.now();
+          log(`大探险：利用免费撤离点（${bestC.via === 'jeep' ? '越野车' : '小船'}）撤离`);
+        }
+        const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz) || 1;
+        let gx = 0, gz = 0;
+        if (d > 1.2) { gx = dx / d * 1.5; gz = dz / d * 1.5; }
+        const av = Math.hypot(rx, rz);
+        if (av > 1e-3) { const kk = Math.min(1, av) * (d > ring * 0.5 ? 0.2 : 0.55); gx += rx / av * kk; gz += rz / av * kk; }
+        if (d > ring * 0.55) { const k2 = (d - ring * 0.55) * 2.2; gx += dx / d * k2; gz += dz / d * k2; }
+        const ch = Math.min(1, (exp.channel || 0) / (exp.channelNeed || 15));
+        state.target = `撤离点：${bestC.via === 'jeep' ? '越野车' : '小船'}（${Math.round(ch * 100)}%）`;
+        const gl = Math.hypot(gx, gz);
+        return gl > 0.05 ? [gx / gl, gz / gl] : null;
+      }
+    }
     // ---- 死亡保护：血量低于设定值、附近有怪 → 放下所有目标，只管回血和逃跑 ----
     const lim0 = run.terrain?.walkLim || 1e9;
     const fleeAt = bossIdx >= 0 ? Math.max(cfg.fleeHp, 45) : cfg.fleeHp; // 首领在场时至少 45% 就开始逃
@@ -411,7 +1063,11 @@
       if (pk0) for (let i = 0; i < pk0.n; i++) if (pk0.alive[i] && PICKUP_KINDS[pk0.kind[i]] === 'heal') tryHeal(pk0.x[i], pk0.z[i]);
       for (const o of run.interactables?.list || []) if (o.kind === 'berry' && !o.used) tryHeal(o.x, o.z);
       let fx, fz;
-      if (hd < Infinity) { fx = (hx - p.x) / hd; fz = (hz - p.z) / hd; state.target = '残血：去回血'; }
+      if (hd < Infinity) {
+        const rt = cfg.pathfind ? nav.routeDir(p.x, p.z, hx, hz, performance.now(), '回血') : null;
+        if (rt) { fx = rt[0]; fz = rt[1]; } else { fx = (hx - p.x) / hd; fz = (hz - p.z) / hd; }
+        state.target = '残血：去回血';
+      }
       else {
         // 2) 没有安全的回血 → 在 16 个方向里找怪最少、离边缘最远的方向逃
         let bestT = Infinity; fx = 0; fz = 0;
@@ -428,15 +1084,38 @@
             const ax = p.x + ux * ahead, az = p.z + uz * ahead;
             if (Math.abs(ax) > 0.85 * lim0 || Math.abs(az) > 0.85 * lim0) t += ahead === 10 ? 6 : 3;
           }
+          if (cfg.pathfind) {                                              // 已知障碍格方向降权
+            if (nav.blockedAt(p.x + ux * 2.5, p.z + uz * 2.5)) t += 6;
+            else if (nav.blockedAt(p.x + ux * 6, p.z + uz * 6)) t += 2;
+          }
           const pr = Math.hypot(p.x, p.z) / lim0;                          // 已经靠边了：越靠边越偏向往地图中心跑
           if (pr > 0.6) t -= ((-p.x * ux - p.z * uz) / (Math.hypot(p.x, p.z) || 1)) * (pr - 0.6) * 8;
           if (t < bestT) { bestT = t; fx = ux; fz = uz; }
         }
         state.target = '残血：逃跑';
       }
-      const dx = fx + rx * 2, dz = fz + rz * 2;  // 再叠加两倍的躲怪推力
+      let dx = fx + rx * 2, dz = fz + rz * 2;    // 再叠加两倍的躲怪推力
+      if (cfg.pathfind) { const av = nav.avoidBlocked(p.x, p.z, dx, dz); dx = av[0]; dz = av[1]; }
       const len = Math.hypot(dx, dz);
       return len > 1e-3 ? [dx / len, dz / len] : null;
+    }
+
+    // ---- 大探险：宝箱/密室/房间开启读条中 → 待在范围内别走开（离开会被取消并清零）----
+    if (exp && !expLeaving && !capturing) {
+      let op = null;
+      try { op = exp.opening?.() || null; } catch {}
+      if (op?.it && !op.it.used) {
+        const o = op.it, ro = o.r || 2.2;
+        const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz) || 1;
+        let gx = 0, gz = 0;
+        if (d > Math.max(0.8, ro * 0.35)) { gx = dx / d * 1.5; gz = dz / d * 1.5; }
+        const av = Math.hypot(rx, rz);
+        if (av > 1e-3) { const kk = Math.min(1, av) * (d > ro * 0.6 ? 0.2 : 0.55); gx += rx / av * kk; gz += rz / av * kk; }
+        if (d > ro * 0.7) { const k2 = (d - ro * 0.7) * 2.5; gx += dx / d * k2; gz += dz / d * k2; }
+        state.target = `开启${EXP_SUB_CN[o.data?.sub] || '宝箱'}（${Math.round((op.k || 0) * 100)}%）`;
+        const gl = Math.hypot(gx, gz);
+        return gl > 0.05 ? [gx / gl, gz / gl] : null;
+      }
     }
 
     // 第 2 优先：剩 3 分钟开首领 / 首领打完进传送门 —— 这时不冲大招、不充祭坛
@@ -448,7 +1127,7 @@
     // ---- 第 3 优先：终极技冲脸：大招好了、血够 → 冲到怪最密的地方（放大招在 frame 里做），放完跑开 ----
     const u0 = run.ult, nowD = performance.now();
     if (!capturing && !urgent && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
-        !(info.bossD != null && info.bossD < 16) && (run.stageTime || 0) < 570) {
+        !(info.bossD != null && info.bossD < 16) && (exp || (run.stageTime || 0) < 570)) {
       let bx = 0, bz = 0, bc = 0;                // 找 30 米内“周围 8 米怪最多”的那只怪的位置
       for (let a = 0; a < foes.length; a += 2) {
         if (Math.hypot(foes[a] - p.x, foes[a + 1] - p.z) > 30) continue;
@@ -499,16 +1178,50 @@
       }
     }
 
-    // ---- 选目标：所有候选里“距离 ÷ 权重 × 怪物惩罚”最小的 ----
-    let best = null, bestCost = Infinity;
+    // ---- 选目标：所有候选里“路径距离 ÷ 权重 × 怪物惩罚”最小的 ----
+    // 2026-12-21：开启 pathfind 时先按欧氏代价保留前 10 个候选（同类目标最多 4 个，避免金币/经验球把互动物/战斗挤出候选），
+    //   再用路径距离（直线可达=欧氏，被挡=A*）重算代价；不可达目标被导航层短时拉黑，避免反复选中。
+    let best = null, bestCost = Infinity, bestReason = '';
     const prevT = state.curTarget;               // 上一帧选中的目标
+    const selNow = performance.now();
+    const topCands = [], candCount = new Map();
+    const TOPCAND_N = 10, LABEL_CAP = 4;          // 候选池上限 10，同类目标最多 4 个（避免大量金币/经验球把互动物/战斗目标挤出候选）
     const consider = (x, z, w, label, stay, keep, crowdK = 0.6, maxD = 110, next = 0) => { // keep = 要打的目标保持的距离（风筝）；crowdK = 附近有怪时降权多少；next = 到下一站的距离
       if (!(w > 0)) return;
       const d = Math.hypot(x - p.x, z - p.z);
       if (d > maxD) return;                      // 太远的不考虑（地图互动点不限距离）
-      let cost = (d + 2 + 0.5 * next) / w * (1 + crowdK * crowd(x, z)); // 走过去的距离 + 一半“下一站”的距离：顺路的一串优先，少走回头路
-      if (prevT && prevT.label === label && Math.hypot(prevT.x - x, prevT.z - z) < 1.5) cost *= 0.7; // 还是上一个目标：打七折，别为了差不多的目标来回换方向
-      if (cost < bestCost) { bestCost = cost; best = { x, z, d, label, stay, keep }; }
+      if (cfg.pathfind && nav.isBanned(x, z, label, selNow)) return;
+      let mul = 1 + crowdK * crowd(x, z);        // 怪物惩罚
+      if (prevT && prevT.label === label && Math.hypot(prevT.x - x, prevT.z - z) < 1.5) mul *= 0.7; // 还是上一个目标：打七折
+      const baseCost = (d + 2 + 0.5 * next) / w * mul; // 走过去的距离 + 一半“下一站”的距离：顺路的一串优先，少走回头路
+      if (!cfg.pathfind) {
+        if (baseCost < bestCost) { bestCost = baseCost; best = { x, z, d, label, stay, keep }; bestReason = '评分'; }
+        return;
+      }
+      const lbl = label || '';
+      const cnt = candCount.get(lbl) || 0;
+      if (cnt >= LABEL_CAP) return;
+      if (topCands.length >= TOPCAND_N && baseCost >= topCands[topCands.length - 1].baseCost) return;
+      topCands.push({ x, z, d, w, label, stay, keep, next, mul, baseCost });
+      candCount.set(lbl, cnt + 1);
+      topCands.sort((a, b) => a.baseCost - b.baseCost);
+      if (topCands.length > TOPCAND_N) {
+        const out = topCands.pop();
+        const ol = out.label || '';
+        candCount.set(ol, Math.max(0, (candCount.get(ol) || 1) - 1));
+      }
+    };
+    const pickCands = () => {                    // 对前 10 个候选按路径距离重新打分
+      for (const c of topCands) {
+        let cost = c.baseCost;
+        let pd = c.d;
+        if (cfg.pathfind) {
+          const r = nav.pathLen(p.x, p.z, c.x, c.z, selNow, c.label);
+          if (r === Infinity) continue;           // 完全到不了 → 跳过（导航层已记录失败）
+          if (typeof r === 'number') { pd = r; cost = (r + 2 + 0.5 * c.next) / c.w * c.mul; }
+        }
+        if (cost < bestCost) { bestCost = cost; best = { x: c.x, z: c.z, d: pd, label: c.label, stay: c.stay, keep: c.keep }; bestReason = '评分'; }
+      }
     };
     const ia = run.interactables;
     // ---- 强制目标：剩 3 分钟一定去召唤首领；首领打完一定去传送门 ----
@@ -597,11 +1310,34 @@
       }
       if (faAlive) forced = { x: en.x[fa.i], z: en.z[fa.i], label: '裂隙 Alpha', keep: hurt ? 9 : 7 };
     }
+    // ===== 大探险：下一次撤离窗口快到了 → 提前去计划撤离点等待（开着时上方分支会进圈读条）=====
+    if (exp && !expLeaving && !exp.openExit && !forced) {
+      let nw = null;
+      try { if (typeof exp.nextWindow === 'function') nw = exp.nextWindow(); } catch {}
+      if (!nw) {
+        try {
+          const at = exp.day?.windows?.[exp.win ?? 0];
+          const k = exp.plan?.[exp.win ?? 0];
+          const it = (exp.exits || []).find((e) => e?.data?.k === k);
+          if (at != null && it) nw = { at, exit: it };
+        } catch {}
+      }
+      if (nw?.exit && nw.at != null) {
+        const mode = cfg.expExtract || 'smart';
+        const night = exp.day?.night ?? 840;
+        const willExtract = mode === 'fast' || expShouldExtract(run, exp) || nw.at >= night - 150;
+        const dExit = Math.hypot(nw.exit.x - p.x, nw.exit.z - p.z);
+        const eta = dExit / 8 + 12;              // 粗略跑图时间 + 提前量
+        if (willExtract && nw.at - (run.time || 0) <= eta) {
+          forced = { x: nw.exit.x, z: nw.exit.z, label: '前往撤离点等待', stay: true, stayR: 2.5 };
+        }
+      }
+    }
     const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // 锁定要削弱的宝可梦（攻击集中打它）
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // 抓完解除脚本设的锁定
     if (forced && !(lowHp && danger > 0.15)) {   // 强制目标（残血又危险时先保命）
-      best = forced;
+      best = forced; bestReason = '强制';
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, '捕捉精灵'); // 虚弱的精灵：最优先，过去扔球
       if (!lowHp) for (const [i, w, label, keep] of hunts) consider(en.x[i], en.z[i], w, label, false, keep); // 要击杀的宝可梦（残血时不去）
@@ -627,8 +1363,47 @@
         let w = PICKUP_W[kind] ?? 2;
         if (kind === 'heal') w = lowHp ? 9 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // 回血：残血 / 召唤首领前血不够时最优先，满血不去
         if (kind === 'xp') w = cfg.xpW;          // 经验球：升级要靠它
+        if (kind === 'coin') {                   // 2026-12-21：金币阈值衰减，后期金币很多时不再专门绕路捡金币/原地打转
+          const gold = run.gold || 0;
+          const g1 = cfg.meowthGold ?? 10000;
+          const g2 = Math.max(g1, cfg.meowthAllGold ?? 50000);
+          w = gold >= g2 ? 0 : gold >= g1 ? 0.5 : PICKUP_W.coin;
+        }
         consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // 经验和金币在怪堆里：血多时只稍微降权，受伤了就绕开怪堆
       }
+      // ===== 大探险：地上战利品（容量感知：稀有度/闪光/装备加权，背包快满时只追高价值装备）=====
+      if (exp && !expLeaving && Array.isArray(exp.ground)) {
+        const shownFn = typeof exp.lootShown === 'function' ? (g) => { try { return exp.lootShown(g); } catch { return true; } } : null;
+        const fitsFn = typeof exp.fits === 'function' ? (it) => { try { return exp.fits(it); } catch { return true; } } : null;
+        let bagFree = null;
+        try { if (typeof exp.bagFree === 'function') bagFree = exp.bagFree(); } catch {}
+        // 背包全满时，仍可关注 6m 内能触发 expQuickPickTick 价值替换的高价值地面装备
+        const lowBag = bagFree === 0 ? expBagLowItem(exp) : null;
+        for (const g of exp.ground) {
+          if (!g || !g.landed || g.keep || g.pack) continue;
+          const it = g.inv?.it; if (!it) continue;
+          if (shownFn && !shownFn(g)) continue;
+          const isGear = it.d != null;
+          const canFit = !fitsFn || fitsFn(it);
+          let swapGain = 0;
+          if (!canFit) {
+            if (bagFree !== 0 || !lowBag) continue;
+            swapGain = expSwapGain(it, lowBag);
+            if (!swapGain) continue;
+          }
+          const r = it.r ?? 0, sh = !!it.sh;
+          if (canFit && isGear && bagFree != null) { // 背包格子紧张：把最后 1-2 格留给高价值/闪光装备
+            if (bagFree <= 1 && r < 2 && !sh) continue;
+            if (bagFree === 2 && r < 1 && !sh) continue;
+          }
+          const baseW = r >= 4 ? 26 : r === 3 ? 18 : r === 2 ? 11 : r === 1 ? 4 : 1.5;
+          const w = baseW * (sh ? 2 : 1) + (isGear ? 1 : 0);
+          const maxD = swapGain ? (r >= 3 || sh ? 60 : r === 2 ? 40 : 22)
+            : (r >= 3 || sh ? 75 : r === 2 ? 60 : r === 1 ? 32 : 14);
+          consider(g.x, g.z, w, '探险战利品', false, 0, 0.4, maxD);
+        }
+      }
+      if (cfg.pathfind) pickCands();             // 候选按路径距离重排（不可达已跳过）
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // 残血又危险时只去回血
       // 怪多了（15 米内 ≥ 设定数量）：优先清怪。最安全的打法 = 在怪群外圈保持距离绕圈打，躲怪推力照常
       if (cfg.clearMob && !lowHp && hp >= 0.4) {
@@ -639,21 +1414,35 @@
           let rad = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) rad += Math.hypot(foes[j] - cx, foes[j + 1] - cz);
           rad /= cn;                             // 怪群的平均半径
           best = { x: cx, z: cz, label: `清怪（${cn} 只，外圈绕打）`, keep: rad + (hurt ? 7 : 5) }; // 离怪群边缘 5 米（受伤 7 米）绕着打
+          bestReason = '清怪';
         }
       }
+    }
+    if (best) {                                  // 寻路决策日志：选中目标 / 原因 / 评分 / 直线距离 / 路径代价
+      const sd0 = Math.hypot(best.x - p.x, best.z - p.z);
+      const pathInfo = Number.isFinite(best.d) && best.d > sd0 + 0.5 ? `，路径 ${best.d.toFixed(1)}m` : '';
+      const reason = bestReason || '自动';
+      const scoreInfo = bestReason === '评分' && Number.isFinite(bestCost)
+        ? `评分 ${(100 / Math.max(0.01, bestCost)).toFixed(1)}（代价 ${bestCost.toFixed(1)}）`
+        : reason;
+      nav.decision(best.label, best.x, best.z, `${scoreInfo}，直线 ${sd0.toFixed(1)}m${pathInfo}`);
     }
     state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // 给下一帧做“目标粘性”
     let gx = 0, gz = 0;                          // 目标吸引力
     state.target = best ? best.label : '';
     if (best) {
       const dx = best.x - p.x, dz = best.z - p.z, d = Math.hypot(dx, dz) || 1;
-      if (best.keep) {                           // 要打的宝可梦：保持在攻击距离上绕圈（风筝），让自动攻击打它
+      const route = cfg.pathfind && (!best.keep || d > best.keep + 3) ? nav.routeDir(p.x, p.z, best.x, best.z, selNow, best.label) : null;
+      if (route) {                               // 前方受阻：沿 A* 路点绕行（进入战斗距离后交回风筝微操）
+        gx += route[0] * 1.2; gz += route[1] * 1.2;
+        state.target = best.label + '（寻路）';
+      } else if (best.keep) {                    // 要打的宝可梦：保持在攻击距离上绕圈（风筝），让自动攻击打它
         const ux = dx / d, uz = dz / d;
         const radial = d > best.keep + (best.noOrbit ? 0.5 : 1.5) ? 1.2 : d < best.keep - 1.5 ? -1 : 0; // 远了靠近，近了后退
         const orbit = best.noOrbit ? 0 : 0.8;    // 捕捉目标：不绕圈，贴着打
         gx += ux * radial - uz * orbit; gz += uz * radial + ux * orbit;           // 再加一点侧向移动绕着它转
       } else {
-        const pull = best.stay && d < 2 ? 0 : 1.2; // 祭坛到了圈中心就站着不动
+        const pull = best.stay && d < (best.stayR ?? 2) ? 0 : 1.2; // 祭坛/撤离点到了圈中心就站着不动
         gx += dx / d * pull; gz += dz / d * pull;
       }
     } else if (nearD < Infinity && nearD > 7 && !lowHp) {   // 没东西可拿：靠近敌人让自动攻击打到它们
@@ -668,6 +1457,15 @@
       const ox = p.x - o.x, oz = p.z - o.z, od = Math.hypot(ox, oz) || 1, rr = (o.r || 4.5) + 1.5;
       if (od < rr) { gx += ox / od * 2; gz += oz / od * 2; }
     }
+    // 大探险：撤离条件圈（吉普车/小船/付费应急出口）不要误踩——进入且满足条件会自动开始读条甚至扣钱
+    if (exp && !expLeaving && !exp.channeling) {
+      for (const c of exp.ext?.conds || []) {
+        const it = c?.it;
+        if (!it || it.used || c.spent || c.jammed) continue;
+        const ox = p.x - it.x, oz = p.z - it.z, od = Math.hypot(ox, oz) || 1, rr = 8.5;
+        if (od < rr) { gx += ox / od * 2.5; gz += oz / od * 2.5; }
+      }
+    }
     // 远离地图边缘
     const lim = run.terrain?.walkLim;
     if (lim) {
@@ -681,6 +1479,10 @@
     if (lim) {                                   // 已经贴边：往墙外走的分量去掉（沿墙滑），再加一点往里的力
       if (Math.abs(p.x) > 0.93 * lim && Math.sign(dx) === Math.sign(p.x)) dx = -Math.sign(p.x) * 0.3;
       if (Math.abs(p.z) > 0.93 * lim && Math.sign(dz) === Math.sign(p.z)) dz = -Math.sign(p.z) * 0.3;
+    }
+    if (cfg.pathfind) {                          // 合成方向若指向已知障碍格 → 旋转到最近的空地
+      const av = nav.avoidBlocked(p.x, p.z, dx, dz);
+      dx = av[0]; dz = av[1];
     }
     const len = Math.hypot(dx, dz);
     if (!(len > 1e-3)) return null;              // 几乎为零（或 NaN）就不动
@@ -743,6 +1545,8 @@
       if (state.run !== run) {                   // 新的一局
         state.run = run;                         // 记下当前对局（自动下一局、面板用）
         state.billSkipSig = null;                // 2026-12-04：融合机签名跨局清零，否则新局能融合的招式被上一局的 MissingNo. 签名永久跳过
+        nav.reset(run);                          // 2026-12-21：寻路占用网格/缓存/黑名单每局重置
+        if (run.expedition) state.lastExpScav = !!run.expedition.scavRun; // 记住大探险上一局是否采集者模式
         const orig = run.dispose;                // 回主菜单时游戏会调用 dispose()：套一层，记下“这局已经没了”
         if (typeof orig === 'function' && !run.__pbWrapped) {
           run.__pbWrapped = true;
@@ -911,7 +1715,8 @@
       // --- 自动互动（E）：站到想要的东西旁边就用 ---
       const ia = run.interactables, near = ia?.nearest;     // nearest = 当前能按 E 的那个
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // 正赶去召唤首领 / 进传送门
-      if (near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > 800) {
+      const expCanUse = near?.kind !== 'exp' || EXP_E_SUBS.has(near.data?.sub); // 大探险：只有宝箱/密室/房间/线索/陨石坑按 E（巢穴/撤离点不按）
+      if (near && expCanUse && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > 800) {
         state.lastUse = now;
         state.visited.set(near, now);            // 记下来，同一个东西不反复去
         state.session = { kind: near.kind, start: now, acted: false }; // 弹窗处理器要知道是谁打开的、选过没有
@@ -923,11 +1728,94 @@
           if (near.kind === 'rhydon' && !near.used && !run.bossSpawned) {
             for (let k = 0; k < 3 && !near.used && (run.roars || 0) < 3; k++) ia.interact(near);
             log(`互动：钻角犀兽（直接开到 ${Math.min(3, run.roars || 0)} 层）`);
+          } else if (near.kind === 'snorlax') {
+            // 卡比兽的祝福：interactNow 会同步调用 $xwhll3 → showBlessing，而 frame 钩子本身在
+            // 条件断点求值中运行，V8 在断点条件求值期间不会再次命中断点 → showBlessing 钩子被吞掉，
+            // 弹窗落到通用逻辑默认点第一张。延迟到本次求值结束（setTimeout 0）再 interact，
+            // 祝福选择钩子就能正常触发并按方案评分。
+            log('互动：' + cn(nvLabel(near)));
+            setTimeout(() => { try { if (!near.used && ia.list?.includes(near)) ia.interact(near); } catch {} }, 0);
           } else {
             ia.interact(near);
             log('互动：' + cn(nvLabel(near)));
           }
         } catch {}
+      }
+
+      // --- 大探险：低血量自动喝药（quickUse(1) 会从布袋/背包选 potion/super-potion/max-potion）---
+      const expMed = run.expedition;
+      if (expMed && !expMed.out && (expMed.lifting || 0) <= 0 && !run.player.dead && now - (state.lastExpPotion || 0) > 1500) {
+        const hpR = run.player.hp / run.player.maxHp;
+        const potTh = Math.min(0.7, Math.max(0.3, (cfg.fleeHp || 30) / 100 + 0.15));
+        if (hpR < potTh) {
+          let hasPotion = false;
+          try {
+            const keys = new Set(['potion', 'super-potion', 'max-potion']);
+            if ((expMed.pouch || []).some((p) => p && keys.has(p.b))) hasPotion = true;
+            if (!hasPotion && (expMed.bag || []).some((x) => x && x.it && keys.has(x.it.b))) hasPotion = true;
+            if (!hasPotion && expMed.pocket?.it && keys.has(expMed.pocket.it.b)) hasPotion = true;
+          } catch {}
+          if (hasPotion && typeof expMed.quickUse === 'function') {
+            state.lastExpPotion = now;
+            try {
+              expMed.quickUse(1);
+              if (now - (state.lastExpPotionLog || 0) > 3000) {
+                state.lastExpPotionLog = now;
+                log(`大探险：血量 ${Math.round(hpR * 100)}%，自动使用药水`);
+              }
+            } catch {}
+          }
+        }
+      }
+      // --- 大探险：首领/怪潮压力大时使用强化道具（quickUse(2)；确认首个非药水/非复活道具是增益类才用，避免误用驱虫/逃生绳）---
+      if (expMed && !expMed.out && (expMed.lifting || 0) <= 0 && !run.player.dead && now - (state.lastExpBuff || 0) > 15000) {
+        const hpR = run.player.hp / run.player.maxHp;
+        const tough = (info.bossNear || (info.bossD != null && info.bossD < 12) || info.near10 >= 12 || info.fleeing) && hpR > 0.25;
+        if (tough && typeof expMed.quickUse === 'function') {
+          const USE_KEYS = new Set(['potion', 'super-potion', 'max-potion', 'x-attack', 'x-speed', 'revive', 'x-defense', 'dire-hit',
+            'full-heal', 'escape-rope', 'repel', 'super-repel', 'safari-bait', 'safari-rock', 'poke-flute', 'ether', 'elixir', 'honey']);
+          const BUFF_KEYS = new Set(['x-attack', 'x-speed', 'x-defense', 'dire-hit']);
+          let firstUse = '';
+          try {
+            for (const p of expMed.pouch || []) if (p && USE_KEYS.has(p.b)) { firstUse = p.b; break; }
+            if (!firstUse) for (const x of expMed.bag || []) if (x && x.it && USE_KEYS.has(x.it.b)) { firstUse = x.it.b; break; }
+            if (!firstUse && expMed.pocket?.it && USE_KEYS.has(expMed.pocket.it.b)) firstUse = expMed.pocket.it.b;
+            if (!BUFF_KEYS.has(firstUse)) firstUse = '';
+          } catch {}
+          if (firstUse) {
+            state.lastExpBuff = now;
+            try {
+              expMed.quickUse(2);
+              if (now - (state.lastExpBuffLog || 0) > 3000) {
+                state.lastExpBuffLog = now;
+                log(`大探险：战斗压力大，使用强化道具（${firstUse}）`);
+              }
+            } catch {}
+          }
+        }
+      }
+
+      // --- 大探险：背包快速拾取 6 米内道具 + 背包满时按价值替换低价值装备 ---
+      try { expQuickPickTick(run, now); } catch {}
+
+      // --- 大探险：靠近地面战利品 → 直接调用游戏 pickUp（等同于按 E「Recoger」）---
+      const expRun = run.expedition;
+      if (expRun && !expRun.out && (expRun.lifting || 0) <= 0 && now - (state.lastExpLoot || 0) > 250) {
+        let loot = null;
+        try { if (typeof expRun.nearLoot === 'function') loot = expRun.nearLoot(); } catch {}
+        if (loot?.inv?.it) {
+          let can = true;
+          try { if (typeof expRun.fits === 'function') can = expRun.fits(loot.inv.it); } catch {}
+          if (can) {
+            state.lastExpLoot = now;
+            let ok = false;
+            try { ok = typeof expRun.pickUp === 'function' && expRun.pickUp(loot); } catch {}
+            if (ok && (!state.expLootLogAt || now - state.expLootLogAt > 2000)) {
+              state.expLootLogAt = now;
+              log(`大探险：拾取战利品（稀有度 ${loot.inv.it.r ?? 0}）`);
+            }
+          }
+        }
       }
 
       // --- 看门狗：watchMin 分钟里一直没离开 3 米范围 → 真卡死了，重开这一局 ---
@@ -959,12 +1847,25 @@
         if (atEdge && state.stuckFor >= 1 && dir) {  // 贴边卡住 1 秒：突围
           const b = breakoutDir(run);
           state.sidestep = { x: b[0], z: b[1], until: now + 2500 };
-          state.stuckFor = 0; log('贴边被困，突围');
+          state.stuckFor = 0; logNav('贴边被困，突围');
           if (cfg.autoDodge && pl.grounded && now - state.lastDodge > 800) { state.lastDodge = now; input.pressed.add('ShiftLeft'); } // 滑铲冲出去
-        } else if (state.stuckFor >= 2 && dir) { // 不在边上、卡了 2 秒还没跳过去：往左或右绕 1.2 秒
-          const s = Math.random() < 0.5 ? 1 : -1;
-          state.sidestep = { x: -dir[1] * s, z: dir[0] * s, until: now + 1200 };
-          state.stuckFor = 0; log('卡墙，绕路');
+        } else if (state.stuckFor >= 2 && dir) { // 不在边上、卡了 2 秒还没跳过去：标记障碍并绕路
+          let sd = null;
+          if (cfg.pathfind) {                     // 2026-12-21：标记正前方为 blocked → 立即 A* 重算，沿新路点脱困
+            nav.noteBlocked(pos.x + dir[0] * 1.2, pos.z + dir[1] * 1.2, true);
+            const tgt = state.curTarget;
+            if (tgt) sd = nav.routeDir(pos.x, pos.z, tgt.x, tgt.z, now, tgt.label, true);
+            if (!sd) for (const s of [1, -1]) {   // 无路点：选前方无阻挡的侧向
+              const vx = -dir[1] * s, vz = dir[0] * s;
+              if (!nav.blockedAt(pos.x + vx * 1.5, pos.z + vz * 1.5)) { sd = [vx, vz]; break; }
+            }
+          }
+          if (!sd) {                              // 兜底：随机侧向绕 1.2 秒（原逻辑）
+            const s = Math.random() < 0.5 ? 1 : -1;
+            sd = [-dir[1] * s, dir[0] * s];
+          }
+          state.sidestep = { x: sd[0], z: sd[1], until: now + 1200 };
+          state.stuckFor = 0; logNav('卡墙，绕路');
         }
       }
       if (state.sidestep && now < state.sidestep.until) moveDir = [state.sidestep.x, state.sidestep.z];
@@ -979,6 +1880,7 @@
 
       if (!moveDir) return;
       dir = moveDir;
+      if (cfg.pathfind) nav.observe(pos, dir[0], dir[1], now);  // 2026-12-21：移动反馈学习障碍格
       const yaw = run.camYaw || 0;               // 相机水平朝向；移动输入是相对相机的
       // 游戏里：前 = (-sin yaw, -cos yaw)，右 = (cos yaw, -sin yaw)
       const fwd = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);
@@ -1027,21 +1929,77 @@
     if (!noBad && (stats || []).some((st) => BAD[st])) t -= 2000;
     return t;
   }
-  function score(o, stat) {                      // 升级卡打分；stat = 属性卡加的属性
+  // ===== 招式卡评估（升级自动选招式方案，build mxvoz5gb 源码实证）=====
+  //   新招式：launcher 用游戏 offerCard 的招式查询函数（let n=ne(t.id)）传入 infos[i]（level 1 归一化数值）；
+  //   升级招式：run.player.moves[slot]（def + mods）。升级卡稀有度倍率 [1, 1.2, 1.45, 1.75, 2.1]（高稀有升级幅度更大）。
+  //   质量 q = 每秒基础伤害 dmg×count×范围系数/实际冷却 + 状态/吸血/功能加分（常见 4~30）。
+  const MOVE_RAR_MUL = [1, 1.2, 1.45, 1.75, 2.1];
+  function moveQuality(def, mods) {
+    if (!def) return 0;
+    const cd = Math.max(0.3, (def.cd ?? 1) * (mods?.cd ?? 1));   // 最小冷却 0.3s（同游戏 Nn）
+    const dmg = Math.max(0, def.dmg ?? 0) * Math.max(0.1, mods?.dmg ?? 1);
+    const count = Math.max(1, (def.count ?? 1) + (mods?.count ?? 0));
+    const area = Math.max(1, def.area ?? 1);
+    const areaK = 1 + Math.min(0.8, (area - 1) * 0.06);        // 范围越大清群越好，封顶 1.8×
+    let q = dmg * count * areaK / cd;
+    const sc = def.statusChance ?? 0;
+    if (def.status || sc > 0) q += (sc || 0.12) * 6;            // 异常/控制
+    q += Math.max(0, def.drain ?? 0) * 12;                      // 吸血
+    if ((def.pierce ?? 0) >= 3) q += 2;
+    if (def.buff || def.weather || def.arch === 'buff' || def.arch === 'weather') q += 8; // 功能/天气招式
+    return q;
+  }
+  function typeSynergy(run, def) {               // 与已有招式的类型共鸣：同类型招式越多越值得补
+    if (!def || !run?.player?.moves) return 0;
+    const n = (run.player.moves || []).filter((m) => m?.def && (m.def.type === def.type || (def.type2 && (m.def.type === def.type2 || m.def.type2 === def.type2)))).length;
+    return Math.min(450, n * 150);
+  }
+  // ===== 多边兽祭坛（Porygon，build mxvoz5gb 源码实证）=====
+  //   Mt 里 12 项可重构属性，tc/Nt() 随机生成 3 组 {key:`gain>loss`, boon, bane}：
+  //   强化 gain 属性、削弱 loss 属性（例：damage>damage +30% 伤害 / −15% 伤害等，一局一次）。
+  //   方案：净收益 = 属性权重×增益幅度 − 属性权重×损失幅度，选 >0 最高的一组；全负则点「Ahora no」跳过。
+  const PORYGON_STAT_W = {
+    damage: 100, attackSpeed: 96, xpGain: 92, area: 84, critChance: 78, maxHp: 68,
+    armor: 60, regen: 56, duration: 52, statusChance: 46, moveSpeed: 40, luck: 26,
+  };
+  const PORYGON_GAIN = { damage: 30, attackSpeed: 25, maxHp: 25, moveSpeed: 20, critChance: 15, area: 30, xpGain: 40, regen: 15, armor: 20, duration: 40, statusChance: 40, luck: 25 };
+  const PORYGON_LOSS = { damage: 15, attackSpeed: 12, maxHp: 15, moveSpeed: 10, critChance: 8, area: 15, xpGain: 20, regen: 30, armor: 25, duration: 20, statusChance: 20, luck: 0 };
+  function cardOffer(info) {                    // 游戏 offerCard 渲染招式卡时记录归一化数值（卡名 → info），供引梦貘人课程选卡
+    try {
+      if (!info || !info.name) return;
+      if (state.cardInfos.size > 300) state.cardInfos.clear();
+      state.cardInfos.set(info.name, info);
+    } catch {}
+  }
+  function moveCardScore(run, o, info) {
+    const pl = run?.player;
+    const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true;
+    if (o.kind === 'newMove') {
+      if (!info) return freeSlot ? 2600 : 0;                    // 读不到招式表：退回旧规则
+      const q = moveQuality(info, null);
+      return (freeSlot ? 1500 : 300) + Math.min(1400, q * 40) + typeSynergy(run, info);
+    }
+    if (o.kind === 'upMove') {
+      const mv = pl?.moves?.[o.slot];
+      if (!mv?.def) return (o.rarity ?? 0) * 100 + 50;
+      const q = moveQuality(mv.def, mv.mods);
+      const rm = MOVE_RAR_MUL[Math.max(0, Math.min(4, o.rarity ?? 0))] ?? 1;
+      return 200 + Math.min(1700, q * 40 * rm);
+    }
+    return 0;
+  }
+  function score(o, stat, run, info) {           // 升级卡打分；stat = 属性卡加的属性；info = 新招式数值
     const r = (o.rarity ?? 0);
     const move = o.kind === 'newMove' || o.kind === 'upMove';
     const isStat = o.kind === 'newVit' || o.kind === 'upVit';
-    if (cfg.prefer === 'farm') {                 // 刷奖励（也要打得过）：输出 > 稀有度 > 经验/金钱
-      const pl = state.run?.player;
-      const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // 还有空的招式槽
-      let s = r * 100 + tier([stat]);            // 金钱/经验 > 稀有度 > 伤害 > 速度 > 保命
-      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // 学新技能：最优先（有空招式槽时），压过金钱/经验
-      if (o.kind === 'upMove') s += 50;
-      return s;
+    const mvS = move ? moveCardScore(run, o, info) : 0;
+    if (cfg.prefer === 'farm') {                 // 刷奖励：金币/经验 1000+稀有度，招式按质量评分竞争
+      if (move) return mvS;
+      return r * 100 + tier([stat]);
     }
-    if (cfg.prefer === 'moves') return (move ? 100 : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0);
-    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]);
-    return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0);
+    if (cfg.prefer === 'moves') return (move ? 100 + mvS : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0);
+    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]) + (move ? Math.round(mvS * 0.25) : 0);
+    return r * 10 + (move ? Math.round(mvS * 0.1) : 0) + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0);
   }
 
   function clickCard(selector, index, tries = 20) { // 点击弹窗里的第 index 张卡；还没渲染出来就重试
@@ -1078,7 +2036,7 @@
   const isJunk = (o, stat, run) => (o.kind === 'newVit' || o.kind === 'upVit') && (o.rarity ?? 0) === 0 && farmBonus([stat]) === 0 && !(run && inPlan(run, o)); // 方案里的卡永远不算垃圾
   const seenOffers = new WeakMap();              // 每局：卡的 key → 出现过几次
 
-  function levelUp(run, offers, stats, cb) {     // 升级界面；cb = 游戏的选择回调，能“重抽 / 放逐”
+  function levelUp(run, offers, stats, cb, infos) { // 升级界面；cb = 游戏的选择回调，能“重抽 / 放逐”；infos = 新招式数值（launcher 传入）
     try {
       const [ok] = checkAllowed(run);            // 排名检测
       if (!ok || !cfg.autoPick || !offers?.length) return;
@@ -1107,7 +2065,7 @@
         let bonus = 0;
         if (inPlan(run, o)) bonus = 20000;            // 第一层：方案（配置计划）内的卡
         else if (isFav(run, o)) bonus = 10000;        // 第二层：收藏标识的招式
-        return score(o, stats?.[i]) + bonus;          // 第三层：品质（稀有度 + 属性档位）
+        return score(o, stats?.[i], run, infos?.[i]) + bonus; // 第三层：品质（招式质量 / 稀有度 + 属性档位）
       });
       setTimeout(() => {                          // 等卡片渲染出来再记日志：新招式名字从卡片标题读取
         const cards = document.querySelectorAll('.cards .card.offer');
@@ -1119,16 +2077,1571 @@
     } catch {}
   }
 
-  function itemChoice(run, items, info) {        // 精灵球/道具选择：最稀有的，同稀有度时经验/金钱优先
+  // ===== 道具自动选择方案（build mxvoz5gb 源码实证）=====
+  //   showItemChoice(e,t,n)：t = 候选道具 key 列表；卡片展示名称/描述/影响属性 mods/持有数 n/max。
+  //   评分 = 稀有度×90 + mods 实际收益（mul → (mul-1)×100% × 权重；add 小数按 %×100、整数按值×1.5 × 权重）
+  //        + 无 mods 特殊道具效果表 ITEM_SPECIAL_W（复活/招式上限/糖果等）；方案内道具额外 +5000 最优先；
+  //        已拿满（have>=max）降权 500，避免点了一个拿不了的。
+  const ITEM_STAT_W = {
+    damage: 8, attackSpeed: 8, projectiles: 7, area: 5, critChance: 5, critDamage: 4.5, special: 4, physical: 4,
+    eliteDamage: 3, superEffective: 3, statusChance: 3, statusDamage: 2.5, gold: 6, xpGain: 6, luck: 4, pickupRange: 3,
+    maxHp: 2, armor: 2, regen: 2, lifesteal: 3, evasion: 3, healing: 3, moveSpeed: 2, projSpeed: 2, duration: 2,
+    thorns: 1.5, extraJumps: 4, jumpHeight: 1, bounces: 2, enemyAmount: -2, eliteSpawn: 0,
+  };
+  const ITEM_SPECIAL_W = {
+    'max-revive': 240, revive: 150, 'tm-case': 220, 'ss-ticket': 170, 'rare-candy': 120, 'old-amber': 160,
+    'max-ether': 130, 'focus-sash': 160, 'focus-band': 120, 'friend-ball': 90, 'up-grade': 80, 'poke-flute': 140,
+    'poke-doll': 80, 'dowsing-machine': 90, 'card-key': 120, 'exp-share': 50, 'macho-brace': 40, 'gold-teeth': 60,
+    'max-repel': 80, 'coin-case': 50, 'shed-shell': 100, 'life-orb': 30, 'choice-band': 20, 'choice-specs': 20,
+    'choice-scarf': 30, 'thick-club': 60, 'rage-candy-bar': 60, 'eviolite': 60, 'iron-ball': 60, 'bicycle': 30,
+    'dome-fossil': 80, 'griseous-orb': 60, 'reaper-cloth': 60, 'silph-scope': 60, 'lum-berry': 40, 'guard-spec': 70,
+    'cell-battery': 50, 'smooth-rock': 30, 'white-herb': 30, 'power-herb': 30, 'light-clay': 40, 'shell-bell': 60,
+  };
+  function itemScore(o, key) {
+    if (!o) return 0;
+    let s = (o.rarity ?? 0) * 90;
+    const mods = Array.isArray(o.mods) ? o.mods : [];
+    let modScore = 0;
+    for (const m of mods) {
+      const w = ITEM_STAT_W[m?.stat] ?? 2;
+      if (m?.mul != null && Number.isFinite(+m.mul)) modScore += (+m.mul - 1) * 100 * w;
+      else if (m?.add != null && Number.isFinite(+m.add)) {
+        const a = +m.add;
+        modScore += (Math.abs(a) < 1 ? a * 100 : a * 1.5) * w;
+      }
+    }
+    s += Math.round(modScore);
+    const bonus = ITEM_SPECIAL_W[key];
+    if (bonus) s += bonus;
+    else if (!mods.length) s += (o.rarity ?? 0) * 60;            // 纯特殊效果道具兜底：越稀有越可能强力
+    if (o.max != null && (o.have ?? 0) >= o.max) s -= 500;       // 已经拿满
+    return s;
+  }
+  function itemChoice(run, items, info) {        // 精灵球/道具选择：按道具选择方案
     try {
       const [ok] = checkAllowed(run);            // 排名检测
       if (!ok || !cfg.autoItem || !items?.length) return;
       // 2026-12-04 修复：info 缺失/长度不匹配时不再盲选第一个（可能选错道具）
       if (!info || !Array.isArray(info) || info.length !== items.length) return;
-      const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 5000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // 方案里的道具最优先
-      log(`道具选第 ${best + 1} 个`);
-      setTimeout(() => clickCard('.cards button.card', best), 400);
+      const scores = info.map((d, i) => (itemInPlan(run, items[i]) ? 5000 : 0)
+        + (d?.mods?.length ? itemScore(d, items[i]) : (d?.rarity ?? 0) * 100 + tier(d?.stats))); // 方案里的道具最优先
+      const best = pickBest(scores, (s) => s);
+      setTimeout(() => {                         // 等卡片渲染后从标题读中文名再写日志
+        const name = (document.querySelectorAll('.cards button.card')[best]?.querySelector('h3')?.textContent || '').trim();
+        log(`道具选第 ${best + 1} 个${name ? `「${name}」` : ''}（评分 ${Math.round(scores[best])}）`);
+        clickCard('.cards button.card', best);
+      }, 400);
     } catch {}
+  }
+
+  // ===== 喵喵商店智能购买（2026-12-21，build mxx4lhb2 源码实证）=====
+  //   showShop 渲染 .cards button.card（顺序 = run.shop.stock）：.cap「Tienes n/max」、.rar 稀有度、
+  //   .price.ok/.sold/.no；道具真实定义在游戏道具表（rarity/mods/max/name），库存项只有 {key,price,sold}。
+  //   launcher「喵喵商店」hook 在 showShop 时把整张道具表与库存 have/max/can 传给 shopInfo()；
+  //   没有 hook 数据时退化用 DOM 的 .cap/.rar/名称兜底。评分 = itemScore + 方案内 5000 最优先。
+  const SHOP_PLAN_BONUS = 5000;
+  const shopRarityText = (txt) => {
+    const s = String(txt || '').toLowerCase();
+    if (/legend|传说|傳奇/.test(s)) return 4;
+    if (/épic|epic|史诗|史詩/.test(s)) return 3;
+    if (/raro|rare|稀有/.test(s)) return 2;
+    if (/poco com|uncommon|少见|少見|不常见/.test(s)) return 1;
+    return 0;
+  };
+  function shopInfo(info) {                      // launcher showShop hook 回调：缓存道具表定义
+    try {
+      if (!info) return;
+      if (info.defs && typeof info.defs === 'object') {
+        state.shopDefs = state.shopDefs && typeof state.shopDefs === 'object' ? { ...state.shopDefs, ...info.defs } : info.defs;
+      }
+      if (Array.isArray(info.stock)) state.shopInfoStock = info.stock;
+      state.shopInfoAt = performance.now();
+    } catch {}
+  }
+  function shopEvaluate(run, m) {                // 评估当前货架：分值/方案/可购买/价格/名称
+    const stock = run?.shop?.stock || [];
+    const allCards = [...(m?.querySelectorAll?.('.cards button.card') || [])];
+    const sig = stock.map((x) => x?.key).join(',');
+    const domOk = !state.shopStockSig || sig === state.shopStockSig; // 刷新后 DOM 卡片已过期，改用缓存的道具定义
+    const defs = state.shopDefs || {};
+    const itemsMap = run?.player?.items;
+    const list = [];
+    for (let i = 0; i < stock.length; i++) {
+      const it = stock[i];
+      if (!it || it.sold) continue;
+      const key = it.key;
+      const card = domOk ? (allCards[i] || null) : null;
+      const capTxt = card?.querySelector?.('.cap')?.textContent || '';
+      const capM = /(\d+)\s*\/\s*(\d+)/.exec(capTxt);
+      const domHave = capM ? +capM[1] : null, domMax = capM ? +capM[2] : null;
+      const domName = (card?.querySelector?.('h3')?.textContent || '').trim();
+      const domRarRaw = card?.querySelector?.('.rar')?.textContent || '';
+      const domRar = domRarRaw ? shopRarityText(domRarRaw) : null;
+      const def = defs[key] || null;
+      let have = 0;
+      try { have = itemsMap && typeof itemsMap.get === 'function' ? (itemsMap.get(key) ?? 0) : 0; } catch {}
+      if (!itemsMap || (def == null && have === 0 && domHave != null)) have = domHave ?? have;
+      const max = def?.max ?? domMax ?? 10;
+      const info = (state.shopInfoStock || []).find((x) => x && x.key === key);
+      const plan = itemInPlan(run, key);
+      const known = !!def || domRar != null || (key in ITEM_SPECIAL_W) || plan;
+      const defObj = def
+        ? { rarity: def.rarity ?? 0, mods: def.mods || [], max, have }
+        : { rarity: domRar ?? 0, mods: [], max, have };
+      const score = (plan ? SHOP_PLAN_BONUS : 0) + itemScore(defObj, key);
+      list.push({
+        it, key, price: it.price || 0, card,
+        name: def?.name || domName || key,
+        rarity: def?.rarity ?? domRar ?? 0,
+        score, plan, known, have, max,
+        canTake: have < max && info?.can !== false,
+      });
+    }
+    return list;
+  }
+  function runShopSmart(run, m, api) {           // 方案内必买；其余按评分筛选；高金币保留批量购买 + 刷新循环
+    const buyFn = api.buy, rerollFn = api.reroll, rerollCostFn = api.cost;
+    const startGold = run.gold || 0;
+    const minScore = Math.max(0, Math.floor(+cfg.shopMinScore || 0));
+    const bulk = startGold > (cfg.meowthAllGold ?? 50000);
+    const want = (c) => c.plan || minScore <= 0 || c.score >= minScore;
+    const bought = [];
+    let rerolls = 0, guard = 0;
+    const tryBuy = (c) => {
+      if (!c || !c.canTake || (run.gold || 0) < c.price) return false;
+      let ok = false;
+      try { ok = !!buyFn.call(run, c.it); } catch {}
+      if (ok) bought.push(c);
+      return ok;
+    };
+    try {
+      if (bulk) {
+        while (guard++ < 300) {
+          const picks = shopEvaluate(run, m)
+            .filter((c) => want(c) && c.canTake && (run.gold || 0) >= c.price)
+            .sort((a, b) => (b.plan - a.plan) || (b.score - a.score) || (a.price - b.price));
+          for (const c of picks) tryBuy(c);
+          let cost = Infinity;
+          try { cost = rerollCostFn.call(run); } catch {}
+          if (!((run.gold || 0) >= cost)) break;
+          let ok = false;
+          try { ok = !!rerollFn.call(run); } catch {}
+          if (!ok) break;
+          rerolls++;
+        }
+      } else {
+        const all = shopEvaluate(run, m);
+        const affordable = all.filter((c) => c.canTake && c.price <= startGold);
+        const plans = affordable.filter((c) => c.plan).sort((a, b) => b.score - a.score || a.price - b.price);
+        const others = affordable.filter((c) => !c.plan && want(c)).sort((a, b) => b.score - a.score || a.price - b.price);
+        const chosen = [...plans];
+        if (others.length) chosen.push(others[0]);  // 方案内全买 + 评分最高的非方案一件
+        if (!chosen.length) {
+          const best = affordable.slice().sort((a, b) => b.score - a.score)[0];
+          log(`喵喵商店：没有评分 ≥ ${minScore} 的道具，这次不买` + (best ? `（最高「${best.name}」${Math.round(best.score)} 分）` : ''));
+        } else {
+          for (const c of chosen) tryBuy(c);
+        }
+      }
+    } catch {}
+    if (bought.length || rerolls) {
+      const desc = bought.slice(0, 12).map((c) => `「${c.name}」${c.plan ? '[方案]' : ''}(${Math.round(c.score)})`).join('、');
+      const more = bought.length > 12 ? ` 等 ${bought.length} 件` : '';
+      log(`喵喵商店：${bulk ? '批量购买' : '按评分购买'} ${bought.length} 件、刷新 ${rerolls} 次${desc ? '：' + desc + more : ''}，花 ${startGold - (run.gold || 0)} ₽（剩 ${Math.floor(run.gold || 0)} ₽）`);
+    }
+    m.querySelector('.shop-exit')?.click();      // 离开商店，恢复对局
+  }
+
+  // ==================== 大探险：基地自动修理装备（build mxx4lhb2 源码实证）====================
+  // 基地「工坊 → Reforja」页有 .ex-repair.ex-card：列出 stash + 4 个已穿戴槽位里 d<100 的装备，
+  // 有磨损时显示 button.btn.primary「Reparar todo / 全部修理 · 费用」，点击执行 expAct({a:'repairAll'})。
+  // 流程：切工坊页 → 切第一个子页（Reforja）→ 找 .ex-repair 的主按钮 → 对比顶栏 .ex-cur.coins 福币
+  // （不足则跳过并打日志）→ 点击修理 → 等待按钮消失/超时，日志记录结果。回城后每基地会话一次。
+  // 仅修已穿戴 4 槽：依次点击装备槽 → 详情卡「Reparar / 修理」按钮；全部完成才 idle，福币不足/失败记录日志并跳过
+  // 大探险基地是否有可见弹窗/遮罩（含游戏通用 .modal）：基地自动化期间不抢操作
+  function expHubModalOpen() {
+    for (const sel of ['.modal', '.season-modal', '.sm-modal']) {
+      let list = [];
+      try { list = [...document.querySelectorAll(sel)]; } catch { continue; }
+      for (const m of list) {
+        if (!m) continue;
+        let vis = true;
+        try { if (m.getClientRects && m.getClientRects().length === 0) vis = false; } catch {}
+        if (vis) return true;
+      }
+    }
+    return false;
+  }
+  function expHubRepairEquippedTick(now) {
+    const reset = () => {
+      state.expRepairEqStep = 'idle'; state.expRepairEqAt = 0; state.expRepairEqStartAt = 0; state.expRepairEqSlot = '';
+      state.expRepairEqName = ''; state.expRepairEqCost = 0; state.expRepairEqTries = 0; state.expRepairEqDone = 0; state.expRepairEqTried = [];
+      state.expRepairIdle = false;
+    };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expRepairEqStep !== 'idle' || state.expRepairIdle || state.expRepairEqStartAt) reset(); else state.expRepairIdle = false; return; }
+    if (!cfg.enabled || !cfg.expRepair) { if (state.expRepairEqStep !== 'idle' || state.expRepairIdle || state.expRepairEqStartAt) reset(); state.expRepairIdle = false; return; }
+    if (state.expRepairIdle) return;
+    if (!state.expRepairEqStartAt) state.expRepairEqStartAt = now;
+    if (expHubModalOpen()) return;
+    const step = state.expRepairEqStep;
+    if (step === 'idle' && document.querySelector('.exb-pop')) return; // 用户详情卡开着，等关闭
+    // 确保切到「装备」页及准备子页（.ex-doll）
+    if (!document.querySelector('.ex-doll')) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const gear = tabs.find((b) => /装备|Equipo|Gear|Equip/i.test(b.textContent || '')) || tabs[1];
+      if (gear && !gear.classList.contains('on')) {
+        if (now - state.expRepairEqAt > 500) { state.expRepairEqAt = now; try { gear.click(); } catch {} }
+        return;
+      }
+      const views = [...document.querySelectorAll('.exb-views button')];
+      if (views.length && !views[0].classList.contains('on')) {
+        if (now - state.expRepairEqAt > 400) { state.expRepairEqAt = now; try { views[0].click(); } catch {} }
+        return;
+      }
+      if (now - state.expRepairEqStartAt > 6000) { reset(); state.expRepairIdle = true; }
+      return;
+    }
+    if (step === 'idle') {
+      const slots = [...document.querySelectorAll('.ex-doll .ex-slot')];
+      let nextSlot = '', nextCell = null;
+      for (const slot of EXP_GEAR_SLOTS) {
+        if ((state.expRepairEqTried || []).includes(slot)) continue;
+        const el = document.querySelector('.ex-doll .ex-slot.' + slot + ' .gcell');
+        if (!el || el.classList.contains('empty')) continue;
+        if (!el.querySelector('.gcell-dur')) continue; // 耐久 100，无需修理
+        nextSlot = slot; nextCell = el; break;
+      }
+      if (!nextCell) {
+        if (state.expRepairEqDone) log(`大探险：已穿戴装备修理完成 ${state.expRepairEqDone} 件`);
+        else log('大探险：已穿戴装备耐久已满，无需修理');
+        const done = state.expRepairEqDone;
+        reset(); state.expRepairIdle = true; state.expRepairEqDone = done;
+        return;
+      }
+      state.expRepairEqSlot = nextSlot;
+      state.expRepairEqName = nextCell.getAttribute('title') || nextCell.title || EXP_GEAR_CN[nextSlot] || nextSlot;
+      state.expRepairEqCost = 0; state.expRepairEqTries = 0;
+      if (now - state.expRepairEqAt > 200) {
+        state.expRepairEqAt = now; state.expRepairEqStep = 'opening';
+        try { nextCell.click(); } catch {}
+      }
+      return;
+    }
+    if (step === 'opening') {
+      const pop = document.querySelector('.exb-pop');
+      if (pop) {
+        const btn = [...pop.querySelectorAll('.gc-act button')].find((b) => !b.disabled && /Reparar|Repair|修理|修復/i.test(b.textContent || ''));
+        if (!btn) {
+          state.expRepairEqTried.push(state.expRepairEqSlot);
+          state.expRepairEqAt = now; state.expRepairEqStep = 'closing';
+          try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+          return;
+        }
+        const txt = btn.textContent || '';
+        const nums = txt.match(/\d[\d.,\s]*/g) || [];
+        const cost = nums.length ? +(nums[nums.length - 1].replace(/[^\d]/g, '')) : 0;
+        let coins = null;
+        const curTxt = document.querySelector('.ex-cur.coins, .ex-cur.coins b')?.textContent || '';
+        if (curTxt) { const cm = curTxt.match(/\d[\d.,\s]*/); if (cm) coins = +(cm[0].replace(/[^\d]/g, '')); }
+        if (coins != null && cost > coins) {
+          log(`大探险：福币不足，跳过修理${EXP_GEAR_CN[state.expRepairEqSlot] || state.expRepairEqSlot}「${state.expRepairEqName}」（需要 ${cost} 枚，当前 ${coins} 枚）`);
+          state.expRepairEqTried.push(state.expRepairEqSlot);
+          state.expRepairEqAt = now; state.expRepairEqStep = 'closing';
+          try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+          return;
+        }
+        state.expRepairEqCost = cost; state.expRepairEqAt = now; state.expRepairEqStep = 'waiting';
+        log(`大探险：修理已穿戴${EXP_GEAR_CN[state.expRepairEqSlot] || state.expRepairEqSlot}「${state.expRepairEqName}」${cost ? `（花费 ${cost} 枚福币）` : ''}`);
+        try { btn.click(); } catch {}
+        return;
+      }
+      if (now - state.expRepairEqAt > 1500) {
+        log(`大探险：打开装备详情失败，跳过修理「${state.expRepairEqName}」`);
+        state.expRepairEqTried.push(state.expRepairEqSlot);
+        state.expRepairEqAt = now; state.expRepairEqStep = 'idle';
+      }
+      return;
+    }
+    if (step === 'waiting') {
+      const cell = document.querySelector('.ex-doll .ex-slot.' + state.expRepairEqSlot + ' .gcell');
+      const fixed = !!cell && !cell.classList.contains('empty') && !cell.querySelector('.gcell-dur');
+      if (fixed || now - state.expRepairEqAt > 4000) {
+        if (fixed) {
+          state.expRepairEqDone++;
+          log(`大探险：修理完成${EXP_GEAR_CN[state.expRepairEqSlot] || state.expRepairEqSlot}「${state.expRepairEqName}」${state.expRepairEqCost ? `（花费 ${state.expRepairEqCost} 枚福币）` : ''}`);
+        } else {
+          log(`大探险：修理「${state.expRepairEqName}」未完成/超时`);
+        }
+        state.expRepairEqTried.push(state.expRepairEqSlot);
+        state.expRepairEqAt = now; state.expRepairEqStep = 'closing';
+      }
+      return;
+    }
+    if (step === 'closing') {
+      const pop = document.querySelector('.exb-pop');
+      if (!pop) {
+        state.expRepairEqStep = 'idle'; state.expRepairEqAt = now; state.expRepairEqTries = 0;
+        return;
+      }
+      if (now - state.expRepairEqAt > 300) {
+        state.expRepairEqAt = now;
+        state.expRepairEqTries = (state.expRepairEqTries || 0) + 1;
+        if (state.expRepairEqTries > 6) {          // 详情卡关不掉：结束本轮，避免永远卡在 closing 挡住建/卖
+          log('大探险：无法关闭装备详情卡，跳过剩余修理');
+          if (state.expRepairEqDone) log(`大探险：已穿戴装备修理完成 ${state.expRepairEqDone} 件`);
+          state.expRepairEqStep = 'idle'; state.expRepairEqTries = 0; state.expRepairIdle = true;
+          return;
+        }
+        try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+      }
+      return;
+    }
+  }
+  function expHubRepairTick(now) {
+    const reset = () => { state.expRepairStep = 'idle'; state.expRepairAt = 0; state.expRepairCost = 0; state.expRepairStartAt = 0; state.expRepairIdle = false; };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expRepairStep !== 'idle' || state.expRepairIdle || state.expRepairStartAt || state.expRepairMode) reset(); state.expRepairIdle = false; state.expRepairMode = ''; return; }
+    if (!cfg.enabled || !cfg.expRepair) { if (state.expRepairStep !== 'idle' || state.expRepairIdle || state.expRepairStartAt || state.expRepairMode) reset(); state.expRepairIdle = false; state.expRepairMode = ''; return; }
+    const scope = (cfg.expRepairScope || 'equipped') === 'all' ? 'all' : 'equipped';
+    if (state.expRepairMode !== scope) {           // 首次进入或中途切换修理范围：清掉旧模式状态并重新执行
+      if (state.expRepairMode) {
+        reset();
+        state.expRepairEqStep = 'idle'; state.expRepairEqAt = 0; state.expRepairEqStartAt = 0; state.expRepairEqSlot = '';
+        state.expRepairEqName = ''; state.expRepairEqCost = 0; state.expRepairEqTries = 0; state.expRepairEqDone = 0; state.expRepairEqTried = [];
+        state.expRepairIdle = false;
+      }
+      state.expRepairMode = scope;
+    }
+    if (scope === 'equipped') { expHubRepairEquippedTick(now); return; }
+    if (state.expRepairIdle) return;
+    if (!state.expRepairStartAt) state.expRepairStartAt = now;
+    if (expHubModalOpen()) return;
+    if (state.expRepairStep === 'idle' && document.querySelector('.exb-pop')) return; // 用户详情卡开着，等关闭
+    let sec = document.querySelector('.ex-repair');
+    if (!sec) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const forge = tabs.find((b) => /工坊|Taller|Workshop|Forge/i.test(b.textContent || '')) || tabs[3];
+      if (forge && !forge.classList.contains('on')) {
+        if (now - state.expRepairAt > 500) { state.expRepairAt = now; try { forge.click(); } catch {} }
+        return;
+      }
+      const views = [...document.querySelectorAll('.exb-views button')];
+      const reforja = views[0];                  // 工坊第一个子页 = Reforja / 重铸
+      if (reforja && !reforja.classList.contains('on')) {
+        if (now - state.expRepairAt > 400) { state.expRepairAt = now; try { reforja.click(); } catch {} }
+        return;
+      }
+      if (now - state.expRepairStartAt > 6000) { reset(); state.expRepairIdle = true; }
+      return;
+    }
+    const btn = sec.querySelector('button.btn.primary');
+    if (state.expRepairStep === 'waiting') {
+      if (!btn) {
+        const cost = state.expRepairCost || 0;
+        log(`大探险：装备修理完成${cost ? `（花费 ${cost} 枚福币）` : ''}`);
+        reset(); state.expRepairIdle = true;
+        return;
+      }
+      if (now - state.expRepairAt > 6000) {
+        log('大探险：装备修理未完成（可能福币不足或服务端超时）');
+        reset(); state.expRepairIdle = true;
+      }
+      return;
+    }
+    if (!btn) {                                  // 没有磨损装备
+      log('大探险：装备耐久已满，无需修理');
+      reset(); state.expRepairIdle = true;
+      return;
+    }
+    if (now - state.expRepairAt < 200) return;
+    const txt = btn.textContent || '';
+    const nums = txt.match(/\d[\d.,\s]*/g) || [];
+    const cost = nums.length ? +(nums[nums.length - 1].replace(/[^\d]/g, '')) : 0;
+    let coins = null;
+    const curTxt = document.querySelector('.ex-cur.coins, .ex-cur.coins b')?.textContent || '';
+    if (curTxt) { const cm = curTxt.match(/\d[\d.,\s]*/); if (cm) coins = +(cm[0].replace(/[^\d]/g, '')); }
+    if (coins != null && cost > 0 && coins < cost) {
+      log(`大探险：需要修理装备（${cost} 枚福币），当前只有 ${coins} 枚，跳过修理`);
+      reset(); state.expRepairIdle = true;
+      return;
+    }
+    state.expRepairCost = cost;
+    state.expRepairAt = now;
+    state.expRepairStep = 'waiting';
+    log(`大探险：发现磨损装备，点击「全部修理」${cost ? `（花费 ${cost} 枚福币）` : ''}`);
+    try { btn.click(); } catch {}
+  }
+
+  // ==================== 大探险：基地自动化完成后自动开启下一局（build mxx4lhb2 源码实证）====================
+  // 撤离结算弹窗 .sm-modal 的 .btn.green.big 只回到比尔 PC 基地；之前的自动下一局只认
+  // 主菜单 button.mm-item.play / 经典模式，所以大探险停在基地不会开下一局。
+  // 这里在修理/设施/扩容/穿戴/售卖全部完成后，切回「探险」主页签：
+  //   - 上一局为采集者模式（run.expedition.scavRun）→ 点 .exb-scav-go button.btn.primary；
+  //     若弹出借用宝可梦选择框(.season-modal .exb-loan)则点第一个；
+  //   - 否则点 .ex-go（非 .off）进入山谷；不可用时回退采集者按钮。
+  function expHubNextTick(now) {
+    const reset = () => { state.expNextStep = 'idle'; state.expNextAt = 0; state.expNextStableAt = 0; state.expNextScav = false; state.expNextMapTries = 0; };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expNextStep !== 'idle') reset(); state.expNextStableAt = 0; return; }
+    if (!cfg.enabled || !cfg.autoRestart) { if (state.expNextStep !== 'idle') reset(); return; }
+    if ((cfg.expRepair && !state.expRepairIdle) || (cfg.expRefuge && !state.expRefugeIdle) ||
+        (cfg.expExpand && !state.expExpandIdle) || (cfg.expEquip && !state.expEquipIdle) ||
+        (cfg.expSell && !state.expSellIdle) || (cfg.expSell && cfg.expOverflowSell && !state.expOverflowIdle) ||
+        (cfg.expOverflowPack && !state.expOverflowPackIdle)) {
+      state.expNextStableAt = 0;                 // 等基地自动化全部完成
+      return;
+    }
+    if (state.expNextStep === 'starting') {
+      const modal = document.querySelector('.season-modal');
+      if (modal) {
+        if (state.expNextScav) {
+          // 采集者模式点击 .exb-scav-go 后会弹出借用宝可梦选择框（.season-modal .exb-loan）
+          const loans = [...modal.querySelectorAll('.exb-loan')].filter((b) => !b.disabled);
+          if (loans.length && now - state.expNextAt > 300) {
+            const loan = loans[0];
+            state.expNextAt = now;
+            const nm = (loan.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+            log(`大探险：选择借用宝可梦${nm ? '「' + nm + '」' : '（第 1 只）'}，开启下一局（采集者模式）`);
+            try { loan.click(); } catch {}
+          }
+        }
+        return;
+      }
+      if (now - state.expNextAt > 12000) {
+        log('大探险：开启下一局超时，稍后重试');
+        reset(); state.expNextLogAt = now;
+      }
+      return;
+    }
+    if (expHubModalOpen() || document.querySelector('.exb-pop')) return;
+    if (!state.expNextStableAt) state.expNextStableAt = now;
+    if (now - state.expNextStableAt < 600) return;
+    const tabs = [...document.querySelectorAll('.exb-tab')];
+    if (!tabs.length) return;
+    const homeTab = tabs.find((b) => /探险|Expedición|Expedition/i.test(b.textContent || '')) || tabs[0];
+    if (homeTab && !homeTab.classList.contains('on')) {
+      if (now - state.expNextAt > 500) { state.expNextAt = now; try { homeTab.click(); } catch {} }
+      return;
+    }
+    // 可选：自动切换下一局地图（野性山谷 / 狩猎地带）
+    const wantMap = cfg.expStartMap || 'current';
+    if (wantMap !== 'current') {
+      const mapCards = [...document.querySelectorAll('.exb-mapcard')];
+      const mapCard = mapCards.find((b) => wantMap === 'safari'
+        ? /狩猎地带|Safari/i.test(b.textContent || '')
+        : /野性山谷|Salvaje|Wilds?/i.test(b.textContent || ''));
+      if (mapCard && !mapCard.classList.contains('on')) {
+        if ((state.expNextMapTries || 0) < 3) {    // 最多点 3 次，避免选中样式不是 .on 时永远卡在地图选择
+          if (now - state.expNextAt > 400) {
+            state.expNextAt = now;
+            state.expNextMapTries = (state.expNextMapTries || 0) + 1;
+            try { mapCard.click(); } catch {}
+            if (state.expNextMapTries === 3) log('大探险：地图卡片点击后未检测到选中样式，先继续开启下一局');
+          }
+          return;
+        }
+        if (now - state.expNextAt < 450) return;   // 第 3 次点击后稍等地图切换生效再开局
+      }
+    }
+    const normal = document.querySelector('.ex-go');
+    const scavWrap = document.querySelector('.exb-scav-go');
+    const scav = scavWrap && scavWrap.querySelector('button');
+    const scavOk = !!(scav && scav.classList.contains('primary') && !scav.disabled);
+    const normalOk = !!(normal && !normal.classList.contains('off') && !normal.disabled);
+    const modeCfg = cfg.expStartMode || 'auto';
+    const wantScav = modeCfg === 'scav' || (modeCfg === 'auto' && state.lastExpScav);
+    let target = null, mode = '';
+    if (wantScav && scavOk) { target = scav; mode = '采集者模式'; }
+    else if (normalOk) { target = normal; mode = '进入山谷'; }
+    else if (scavOk) { target = scav; mode = '采集者模式'; }
+    if (!target) {
+      if (now - (state.expNextLogAt || 0) > 10000) {
+        state.expNextLogAt = now;
+        const why = (normal?.querySelector('small')?.textContent || '').trim();
+        log('大探险：当前无法开启下一局' + (why ? `（${why}）` : '') + '，稍后重试');
+      }
+      return;
+    }
+    state.expNextStep = 'starting'; state.expNextAt = now;
+    state.expNextScav = target === scav;
+    log(`大探险：基地自动化完成，自动开启下一局（${mode}）`);
+    try { target.click(); } catch {}
+  }
+
+  // ==================== 大探险：避难所设施自动升级（build mxx4lhb2 源码实证）====================
+  // 工坊第 4 个子页「Refugio / 避难所」(#exr5)：.exr5-grid 里 4 张 .exr5-card 对应
+  // Ld = [storage 仓库, bench 工作台, garden 果园, radio 电台]；每张卡 .exr5-pips i.on = 当前等级(0-3)，
+  // .exr5-up 内是 .exr5-cost（福币+材料，可负担时 li.ok/按钮 btn.primary，不足时 btn.off）
+  // 与升级按钮（文本「Construir / Mejorar al nivel N」），点击触发 expAct({a:'rup', s:key})；
+  // 满级时无 .exr5-up 而是 .exr5-max。自动逻辑：每次基地会话按「等级低优先、同级按 仓库→工作台→果园→电台」
+  // 反复升级所有按钮为 primary（可负担）的设施，直到没有可负担升级或达到上限/次数保护。
+  function expHubRefugeTick(now) {
+    const reset = () => {
+      state.expRefugeStep = 'idle'; state.expRefugeAt = 0; state.expRefugeStartAt = 0;
+      state.expRefugeIdx = -1; state.expRefugeOldLv = 0; state.expRefugePending = null; state.expRefugeCount = 0;
+    };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expRefugeStep !== 'idle' || state.expRefugeIdle || state.expRefugeStartAt) reset(); state.expRefugeIdle = false; return; }
+    if (!cfg.enabled || !cfg.expRefuge) { if (state.expRefugeStep !== 'idle') reset(); state.expRefugeIdle = false; return; }
+    if (state.expRefugeIdle) return;
+    if (cfg.expRepair && !state.expRepairIdle) return; // 先修理，再升级设施
+    if (!state.expRefugeStartAt) state.expRefugeStartAt = now;
+    if (expHubModalOpen()) return;
+    if (state.expRefugeStep === 'idle' && document.querySelector('.exb-pop')) return;
+    const grid = document.querySelector('.exr5-grid');
+    if (!grid) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const forge = tabs.find((b) => /工坊|Taller|Workshop|Forge/i.test(b.textContent || '')) || tabs[3];
+      if (forge && !forge.classList.contains('on')) {
+        if (now - state.expRefugeAt > 500) { state.expRefugeAt = now; try { forge.click(); } catch {} }
+        return;
+      }
+      const views = [...document.querySelectorAll('.exb-views button')];
+      const refuge = views.find((b) => /避难所|庇护所|Refugio|Refuge/i.test(b.textContent || '')) || views[3];
+      if (refuge && !refuge.classList.contains('on')) {
+        if (now - state.expRefugeAt > 400) { state.expRefugeAt = now; try { refuge.click(); } catch {} }
+        return;
+      }
+      if (now - state.expRefugeStartAt > 6000) { reset(); state.expRefugeIdle = true; }
+      return;
+    }
+    const cards = [...grid.querySelectorAll('.exr5-card')];
+    if (!cards.length) return;
+    if (state.expRefugeStep === 'collecting') { // 果园收获完成等待（优先顺手收掉成熟作物）
+      if (!document.querySelector('.exr5-grid .exr5-garden button.primary')) { state.expRefugeStep = 'idle'; state.expRefugeAt = now; return; }
+      if (now - state.expRefugeAt > 5000) { log('大探险：收获避难所果园超时'); state.expRefugeStep = 'idle'; state.expRefugeAt = now; }
+      return;
+    }
+    if (state.expRefugeStep === 'waiting') {
+      const p = state.expRefugePending;
+      const card = cards[state.expRefugeIdx];
+      const lvNow = card ? card.querySelectorAll('.exr5-pips i.on').length : 0;
+      if (p && card && lvNow > state.expRefugeOldLv) {
+        log(`大探险：避难所设施「${p.name}」升级完成 Lv.${p.from}→Lv.${p.to}${p.cost ? `（花费 ${p.cost} 枚福币${p.mats ? ` + ${p.mats} 种材料` : ''}）` : ''}`);
+        state.expRefugeCount++;
+        state.expRefugeStep = 'idle'; state.expRefugeAt = now; state.expRefugePending = null; state.expRefugeIdx = -1;
+        if (state.expRefugeCount >= 12) { reset(); state.expRefugeIdle = true; } // 4 设施 × 3 级上限保护
+        return;
+      }
+      if (now - state.expRefugeAt > 5000) {
+        log(`大探险：避难所设施「${p?.name || '设施'}」升级未完成（可能材料/福币不足或服务端超时）`);
+        reset(); state.expRefugeIdle = true;
+      }
+      return;
+    }
+    const harvestBtn = grid.querySelector('.exr5-garden button.primary'); // 果园有可收获作物
+    if (harvestBtn && !harvestBtn.disabled && now - state.expRefugeAt > 250) {
+      state.expRefugeAt = now; state.expRefugeStep = 'collecting';
+      log('大探险：收获避难所果园作物');
+      try { harvestBtn.click(); } catch {}
+      return;
+    }
+    const cands = [];
+    cards.forEach((card, idx) => {
+      if (card.querySelector('.exr5-max') || !card.querySelector('.exr5-up')) return; // 已满级
+      const btn = card.querySelector('.exr5-up > button');
+      if (!btn || btn.disabled || !btn.classList.contains('primary')) return;       // 不可负担（btn off）
+      const lv = card.querySelectorAll('.exr5-pips i.on').length;
+      cands.push({ idx, lv, name: (card.querySelector('h3')?.textContent || '').trim() || `设施${idx + 1}`, btn, card });
+    });
+    if (!cands.length) {
+      const maxed = cards.every((c) => !!c.querySelector('.exr5-max'));
+      log(maxed ? '大探险：避难所设施已全部满级' : '大探险：避难所设施材料/福币不足，暂无可升级项');
+      reset(); state.expRefugeIdle = true;
+      return;
+    }
+    cands.sort((a, b) => (a.lv - b.lv) || (a.idx - b.idx)); // 低等级优先；同级：仓库→工作台→果园→电台
+    const pick = cands[0];
+    const costLi = pick.card.querySelector('.exr5-cost li');
+    const costText = costLi?.textContent || '';
+    const cm = costText.match(/\d[\d.,\s]*/);
+    const cost = cm ? +(cm[0].replace(/[^\d]/g, '')) : 0;
+    const mats = Math.max(0, pick.card.querySelectorAll('.exr5-cost li').length - 1);
+    if (now - state.expRefugeAt < 250) return;
+    state.expRefugeIdx = pick.idx;
+    state.expRefugeOldLv = pick.lv;
+    state.expRefugePending = { name: pick.name, from: pick.lv, to: pick.lv + 1, cost, mats };
+    state.expRefugeAt = now;
+    state.expRefugeStep = 'waiting';
+    log(`大探险：升级避难所设施「${pick.name}」Lv.${pick.lv}→Lv.${pick.lv + 1}（花费 ${cost} 枚福币${mats ? ` + ${mats} 种材料` : ''}）`);
+    try { pick.btn.click(); } catch {}
+  }
+
+  // ==================== 大探险：PC 格子满自动扩容（build mxx4lhb2 源码实证）====================
+  // 装备页比尔 PC 的 .ex-pc .ex-cap：b 显示 "stash/slots"，第二个按钮（非 .ex-tidy）即
+  // 「+{step} huecos · 费用」扩容按钮（expAct({a:'expand'})，有次数/上限，按钮不存在=已达上限）。
+  // 当 .ex-over 有等待物品或 stash 数量 >= slots 视为格子已满；先比较 .ex-cur.coins 福币，
+  // 足够则点击一次扩容（每基地会话最多一次），等待 b 的 slots 增加后记录日志。
+  function expHubExpandTick(now) {
+    const reset = () => { state.expExpandStep = 'idle'; state.expExpandAt = 0; state.expExpandStartAt = 0; state.expExpandOldSlots = 0; state.expExpandCost = 0; };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expExpandStep !== 'idle' || state.expExpandIdle || state.expExpandStartAt) reset(); state.expExpandIdle = false; return; }
+    if (!cfg.enabled || !cfg.expExpand) { if (state.expExpandStep !== 'idle') reset(); state.expExpandIdle = false; return; }
+    if (state.expExpandIdle) return;
+    if (cfg.expRepair && !state.expRepairIdle) return; // 先修理，再扩容
+    if (cfg.expRefuge && !state.expRefugeIdle) return; // 再升级避难所设施
+    if (cfg.expEquip && !state.expEquipIdle) return; // 先穿装备
+    if (cfg.expSell && !state.expSellIdle) return;   // 先售卖腾出格子，只有卖完仍满才扩容
+    if (!state.expExpandStartAt) state.expExpandStartAt = now;
+    if (expHubModalOpen()) return;
+    const cap = document.querySelector('.ex-pc .ex-cap');
+    if (!cap) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const gear = tabs.find((b) => /装备|Equipo|Gear|Equip/i.test(b.textContent || '')) || tabs[1];
+      if (gear && !gear.classList.contains('on')) {
+        if (now - state.expExpandAt > 500) { state.expExpandAt = now; try { gear.click(); } catch {} }
+        return;
+      }
+      const views = [...document.querySelectorAll('.exb-views button')];
+      if (views.length && !views[0].classList.contains('on')) {
+        if (now - state.expExpandAt > 400) { state.expExpandAt = now; try { views[0].click(); } catch {} }
+        return;
+      }
+      if (now - state.expExpandStartAt > 6000) { reset(); state.expExpandIdle = true; }
+      return;
+    }
+    const parseCap = () => {
+      const txt = cap.querySelector('b')?.textContent || '';
+      const rm = /(\d+)\s*\/\s*(\d+)/.exec(txt);
+      const dm = txt.match(/\d+/g) || [];
+      const have = rm ? +rm[1] : +(dm[0] || 0);
+      const total = rm ? +rm[2] : +(dm[1] || 0);
+      return { have, total, txt };
+    };
+    if (state.expExpandStep === 'waiting') {
+      const c = parseCap();
+      if (c.total > state.expExpandOldSlots) {
+        log(`大探险：PC 扩容完成 ${c.have}/${state.expExpandOldSlots} → ${c.have}/${c.total}（花费 ${state.expExpandCost} 枚福币）`);
+        reset(); state.expExpandIdle = true;
+        return;
+      }
+      if (now - state.expExpandAt > 6000) {
+        log('大探险：PC 扩容未完成（可能福币不足或服务端超时）');
+        reset(); state.expExpandIdle = true;
+      }
+      return;
+    }
+    const c = parseCap();
+    const hasOver = !!document.querySelector('.ex-pc .ex-over');
+    const full = hasOver || (c.total > 0 && c.have >= c.total);
+    if (!full) { reset(); state.expExpandIdle = true; return; } // 格子没满：无需扩容
+    const expandBtn = [...cap.querySelectorAll('button')].find((b) => !b.classList.contains('ex-tidy')) || null;
+    if (!expandBtn) {
+      log(`大探险：PC 格子已满（${c.have}/${c.total}）且已达扩容上限，无法继续扩容`);
+      reset(); state.expExpandIdle = true;
+      return;
+    }
+    const txt = expandBtn.textContent || '';
+    const nums = txt.match(/\d[\d.,\s]*/g) || [];
+    const step = nums.length >= 2 ? +(nums[0].replace(/[^\d]/g, '')) : 10;
+    const cost = nums.length ? +(nums[nums.length - 1].replace(/[^\d]/g, '')) : 0;
+    let coins = null;
+    const curTxt = document.querySelector('.ex-cur.coins, .ex-cur.coins b')?.textContent || '';
+    if (curTxt) { const cm = curTxt.match(/\d[\d.,\s]*/); if (cm) coins = +(cm[0].replace(/[^\d]/g, '')); }
+    if (coins != null && cost > 0 && coins < cost) {
+      log(`大探险：PC 格子已满（${c.have}/${c.total}），扩容需要 ${cost} 枚福币，当前只有 ${coins} 枚，跳过扩容`);
+      reset(); state.expExpandIdle = true;
+      return;
+    }
+    if (now - state.expExpandAt < 200) return;
+    state.expExpandOldSlots = c.total;
+    state.expExpandCost = cost;
+    state.expExpandStepN = step;
+    state.expExpandAt = now;
+    state.expExpandStep = 'waiting';
+    log(`大探险：PC 格子已满（${c.have}/${c.total}），点击扩容 +${step} 格${cost ? `（花费 ${cost} 枚福币）` : ''}`);
+    try { expandBtn.click(); } catch {}
+  }
+
+  // 大探险基地 PC 列表受分类筛选（.ex-filters .pill 第一个 = Todo/全部，状态存 pb.expfilter.v1 的 slot）
+  // 与隐藏筛选（图鉴/闪光/等级 .pcf-legend/.pcf-shiny/.pcf-lv）影响：分类不是「全部」时，
+  // .pc-prow / Lo vendible 只会看到当前分类（曾导致只穿/只卖「增益/道具」而漏掉头带/护符/宝藏）。
+  // 自动穿戴/售卖前先切回「全部」并清掉隐藏筛选；返回 true 表示本 tick 已点击、需等重绘。
+  function expHubAllFilterReady(now) {
+    const filters = document.querySelector('.ex-filters');
+    if (filters) {
+      const allBtn = filters.querySelector('button'); // 第一个 = Todo / 全部
+      if (allBtn && !allBtn.classList.contains('on')) {
+        if (now - (state.expFilterAt || 0) > 350) { state.expFilterAt = now; try { allBtn.click(); } catch {} }
+        return true;
+      }
+    }
+    const viewbar = document.querySelector('.ex-viewbar');
+    if (viewbar) {
+      for (const sel of ['.pcf-legend', '.pcf-shiny']) {
+        const b = viewbar.querySelector(sel);
+        if (b && (b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true')) {
+          if (now - (state.expFilterAt || 0) > 350) { state.expFilterAt = now; try { b.click(); } catch {} }
+          return true;
+        }
+      }
+      const hidden = viewbar.querySelector('.pcf-hidden'); // 「N 隐藏 · 显示全部」重置 minLv/best
+      if (hidden) {
+        if (now - (state.expFilterAt || 0) > 350) { state.expFilterAt = now; try { hidden.click(); } catch {} }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ==================== 大探险：基地自动穿戴装备（build mxx4lhb2 源码实证）====================
+  // 基地「装备」页 4 槽位 held/band/charm/gem；PC 物品在「多选 + 显示属性」下渲染为 .pc-prow 行，
+  // .pc-pval 显示游戏道具价值 Ud(item)（由稀有度/等级/词条品质/耐久/闪光综合计算，与装备强度正相关）。
+  // 点击已穿戴槽位弹出 .exb-pop 详情卡（.gc-val 同价值）；正常网格模式下点击 PC 物品弹详情卡，
+  // 卡片 .gc-act 中 primary 按钮 = 「Equipar / 穿戴」。流程：读 PC 候选价值（按图标 key 识别槽位）→
+  // 逐个读取当前 4 槽价值（锁定槽位不替换）→ 关闭多选恢复网格 → 逐件点击候选并点穿戴 → 日志汇总。
+  const EXP_GEAR_SLOTS = ['held', 'band', 'charm', 'gem'];
+  const EXP_GEAR_CN = { held: '道具', band: '头带', charm: '护符', gem: '增益' };
+  const EXP_GEAR_SLOT = (() => {
+    const m = {};
+    const add = (slot, keys) => { for (const k of keys.split(' ')) m[k] = slot; };
+    add('held', 'choice-band choice-specs quick-claw scope-lens wide-lens life-orb muscle-band razor-claw zoom-lens expert-belt kings-rock metronome loaded-dice razor-fang wise-glasses grip-claw power-bracer blunder-policy leg-moltres leg-gyarados leg-kabutops leg-alakazam leg-aerodactyl leg-gengar');
+    add('band', 'focus-band assault-vest rocky-helmet leftovers shell-bell bright-powder metal-powder eviolite protector big-root light-clay safety-goggles heavy-boots shed-shell leg-articuno leg-lapras leg-rhydon leg-snorlax leg-cloyster');
+    add('charm', 'amulet-coin lucky-egg soothe-bell smoke-ball dowsing-machine exp-share silph-scope choice-scarf poke-radar coin-case safari-boots explorer-map rocket-compass cleanse-tag leg-zapdos leg-mew leg-chansey leg-arcanine');
+    add('gem', 'leg-mewtwo leg-dragonite leg-ditto silk-scarf charcoal mystic-water miracle-seed magnet never-melt-ice black-belt poison-barb soft-sand sharp-beak twisted-spoon silver-powder hard-stone spell-tag dragon-fang');
+    return m;
+  })();
+  // 装备属性中/西/英关键字权重（用于把详情卡 / 属性列表里的词条换算成评分/战力分）
+  const EXP_STAT_RULES = [
+    [/属性伤害|daño de tipo|type\s*damage|\btipo\b/i, 3],
+    [/暴击伤害|daño crítico|crit damage/i, 4.5],
+    [/暴击率|prob\.?\s*crítico|crit chance/i, 5],
+    [/攻速|攻击速度|vel\.?\s*de ataque|attack speed/i, 8],
+    [/弹丸|弹幕|proyectil|projectile/i, 6],
+    [/范围|área|\barea\b/i, 5],
+    [/特殊伤害|特攻|daño especial|special/i, 4],
+    [/物理伤害|物攻|daño físico|physical/i, 4],
+    [/精英|élite|elite/i, 3],
+    [/效果绝佳|muy eficaz|super effective/i, 3],
+    [/异常状态|异常|daño de estado|status damage/i, 2.5],
+    [/状态几率|estado|status/i, 2.5],
+    [/持续|duración|duration/i, 2],
+    [/生命偷取|吸血|robo de vida|lifesteal/i, 3],
+    [/再生|回复|regeneración|regen/i, 2],
+    [/护甲|armadura|armor/i, 2],
+    [/护盾|escudo|shield/i, 2],
+    [/最大\s*HP|生命|ps máx|max hp/i, 2],
+    [/闪避|evasión|evasion/i, 2],
+    [/撤离速度|提取|haste|extracci/i, 1.5],
+    [/移速|速度|velocidad|move speed/i, 2],
+    [/拾取|rango de recogida|pickup/i, 2],
+    [/宝可币|金币|pokédolar|gold/i, 6],
+    [/经验|experiencia|\bxp\b/i, 6],
+    [/招财猫|幸运|suerte|luck/i, 2],
+    [/发现|hallazgo|find/i, 2],
+    [/搜刮|saqueo|scav/i, 1.5],
+    [/额外跳跃|saltos extra|extra jumps/i, 2],
+    [/伤害|daño|damage/i, 8],
+  ];
+  function expGearStatScore(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return null;
+    const lis = root.querySelectorAll('.pc-pstats li, .gc-imp li, .gc-aff li');
+    if (!lis.length) return null;
+    let score = 0, matched = 0;
+    for (const li of lis) {
+      const txt = (li.textContent || '').replace(/\u00a0/g, ' ').trim();
+      if (!txt) continue;
+      const rule = EXP_STAT_RULES.find(([re]) => re.test(txt));
+      const w = rule ? rule[1] : 2;
+      const m = txt.match(/([+\-−]?)\s*(\d+(?:[.,]\d+)?)/);
+      if (!m) continue;
+      let val = parseFloat(m[2].replace(',', '.'));
+      if (!Number.isFinite(val)) continue;
+      if (m[1] === '-' || m[1] === '−') val = -val;
+      score += val * w;
+      matched++;
+    }
+    return matched ? score : null;
+  }
+  function expHubGearCellInfo(cell, row) {
+    if (!cell || cell.classList.contains('empty')) return null;
+    const cls = cell.className || '';
+    if (/\bloot\b|\buse\b/.test(cls) || cell.classList.contains('broken')) return null; // 普通消耗品/宝藏/已损坏不是候选
+    const img = cell.querySelector('img');
+    const src = (img && (img.getAttribute('src') || img.src)) || '';
+    let key = expGearImgKey(cell);
+    const slot = EXP_GEAR_SLOT[key];
+    if (!slot) return null;
+    const rm = /\br(\d)\b/.exec(cls);
+    const lvEl = cell.querySelector('.gcell-lv');
+    const lv = lvEl ? (+String(lvEl.textContent).replace(/[^\d]/g, '') || 0) : 0;
+    const val = row ? (+(row.querySelector?.('.pc-pval')?.textContent || '').replace(/[^\d]/g, '') || 0) : 0;
+    const st = expGearStatScore(row);
+    const statScore = st == null ? null : st + (key.startsWith('leg-') ? 40 : 0); // 传说装备被动额外加权
+    return {
+      slot, key, val, statScore, lv,
+      name: cell.getAttribute('title') || cell.title || '',
+      r: rm ? +rm[1] : 0,
+      sh: cell.classList.contains('shiny'),
+      locked: !!cell.querySelector('.gcell-lock'),
+    };
+  }
+  // 两件装备哪件更好：双方都有词条战力分时先比战力（同分再比游戏价值/耐久）；否则退回比价值
+  function expGearBetter(a, b) {
+    if (!b) return true;
+    if (a.statScore != null && b.statScore != null) {
+      if (a.statScore > b.statScore + 0.5) return true;
+      if (Math.abs(a.statScore - b.statScore) <= 0.5 && a.val > b.val) return true;
+      return false;
+    }
+    return a.val > b.val;
+  }
+  function expHubEquipTick(now) {
+    const reset = () => {
+      state.expEquipStep = 'idle'; state.expEquipAt = 0; state.expEquipSlot = 0; state.expEquipIdx = 0;
+      state.expEquipCand = null; state.expEquipCur = null; state.expEquipPlan = null; state.expEquipApplied = null;
+      state.expEquipTries = 0; state.expEquipStartAt = 0;
+    };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expEquipStep !== 'idle' || state.expEquipIdle || state.expEquipStartAt) reset(); state.expEquipIdle = false; return; }
+    if (!cfg.enabled || !cfg.expEquip) { if (state.expEquipStep !== 'idle') reset(); state.expEquipIdle = false; return; }
+    if (state.expEquipIdle) return;
+    if (cfg.expRepair && !state.expRepairIdle) return; // 先修理，再穿戴
+    if (cfg.expRefuge && !state.expRefugeIdle) return; // 再升级设施
+    if (!state.expEquipStartAt) state.expEquipStartAt = now;
+    if (expHubModalOpen()) return; // 其它弹窗不抢
+    const step = state.expEquipStep;
+    // 确保处于「装备」页
+    if (!document.querySelector('.ex-doll')) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const gear = tabs.find((b) => /装备|Equipo|Gear|Equip/i.test(b.textContent || '')) || tabs[1];
+      if (gear && !gear.classList.contains('on')) {
+        if (now - state.expEquipAt > 500) { state.expEquipAt = now; try { gear.click(); } catch {} }
+        return;
+      }
+      if (now - state.expEquipStartAt > 6000) { reset(); state.expEquipIdle = true; }
+      return;
+    }
+    // 装备页正常网格模式才有可点击的 .gcell；读取阶段需要先进入多选+显示属性列表
+    const needScan = step === 'idle';
+    const batch = document.querySelector('.ex-batch');
+    if (needScan) {
+      if (document.querySelector('.exb-pop')) return; // 用户打开了详情卡，等其关闭
+      if (!batch) {
+        const multi = document.querySelector('.pcf-multi');
+        if (multi && !(multi.classList.contains('on') || multi.getAttribute('aria-pressed') === 'true')) {
+          if (now - state.expEquipAt > 450) { state.expEquipAt = now; try { multi.click(); } catch {} }
+          return;
+        }
+        if (now - state.expEquipStartAt > 8000) { reset(); state.expEquipIdle = true; }
+        return;
+      }
+      if (expHubAllFilterReady(now)) return;    // 先切回「全部」分类并清掉隐藏筛选，才能看到所有槽位装备
+      if (document.querySelector('.ex-pc .picked, .pc-prow.picked')) { reset(); state.expEquipIdle = true; return; } // 用户已有勾选：不打扰
+      const sws = [...batch.querySelectorAll('.pcb-sw')];
+      const statsSw = sws.find((b) => /显示属性|Ver estadísticas|Show stats/i.test((b.textContent || '') + (b.title || ''))) || sws[0];
+      if (statsSw) {
+        const isOn = statsSw.classList.contains('on') || statsSw.getAttribute('aria-pressed') === 'true';
+        if (!isOn) {
+          if (now - state.expEquipAt > 400) { state.expEquipAt = now; try { statsSw.click(); } catch {} }
+          return;
+        }
+      }
+      const rows = [...document.querySelectorAll('.ex-pc .pc-prow')];
+      if (!rows.length) {
+        if (now - state.expEquipStartAt > 6000) { reset(); state.expEquipIdle = true; }
+        return;
+      }
+      if (rows.some((r) => r.classList.contains('picked'))) { reset(); state.expEquipIdle = true; return; }
+      const cand = {};
+      let gearCount = 0;
+      for (const row of rows) {
+        const info = expHubGearCellInfo(row.querySelector('.gcell'), row);
+        if (!info || info.val <= 0) continue;
+        gearCount++;
+        if (expGearBetter(info, cand[info.slot])) cand[info.slot] = info;
+      }
+      log(`大探险：自动穿戴开始扫描 PC（装备候选 ${gearCount} 件）`);
+      state.expEquipCand = cand; state.expEquipCur = {}; state.expEquipSlot = 0;
+      state.expEquipStep = 'slot'; state.expEquipAt = now;
+      return;
+    }
+    if (step === 'slot') {
+      if (document.querySelector('.exb-pop')) return; // 详情卡已开着：等关闭，避免误读
+      const slot = EXP_GEAR_SLOTS[state.expEquipSlot];
+      if (!slot) { state.expEquipStep = 'plan'; state.expEquipAt = now; return; }
+      const cell = document.querySelector('.ex-doll .ex-slot.' + slot + ' .gcell');
+      if (!cell || cell.classList.contains('empty')) {
+        state.expEquipCur[slot] = { val: 0 };
+        state.expEquipSlot++; state.expEquipAt = now;
+        if (state.expEquipSlot >= EXP_GEAR_SLOTS.length) state.expEquipStep = 'plan';
+        return;
+      }
+      if (cell.querySelector('.gcell-lock')) {        // 锁定中的当前装备不替换
+        state.expEquipCur[slot] = { val: Infinity, locked: true };
+        state.expEquipSlot++; state.expEquipAt = now;
+        if (state.expEquipSlot >= EXP_GEAR_SLOTS.length) state.expEquipStep = 'plan';
+        return;
+      }
+      if (now - state.expEquipAt > 250) {
+        state.expEquipAt = now; state.expEquipTries = 0;
+        try { cell.click(); } catch {}
+        state.expEquipStep = 'opening';
+      }
+      return;
+    }
+    if (step === 'opening') {
+      const slot = EXP_GEAR_SLOTS[state.expEquipSlot];
+      const pop = document.querySelector('.exb-pop');
+      if (pop) {
+        const valTxt = pop.querySelector('.gc-val')?.textContent || '';
+        const val = +valTxt.replace(/[^\d]/g, '') || 0;
+        const slotCell0 = document.querySelector('.ex-doll .ex-slot.' + slot + ' .gcell');
+        const curInfo = expHubGearCellInfo(slotCell0, null);
+        const st0 = expGearStatScore(pop);
+        const statScore = st0 == null ? null : st0 + (curInfo?.key?.startsWith('leg-') ? 40 : 0);
+        state.expEquipCur[slot] = { val, statScore };
+        try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+        state.expEquipStep = 'closing'; state.expEquipAt = now; state.expEquipTries = 0;
+        return;
+      }
+      if (now - state.expEquipAt > 1500) {            // 详情未弹出：保守跳过该槽
+        log(`大探险：读取当前${EXP_GEAR_CN[slot] || slot}装备价值失败，跳过该槽位`);
+        state.expEquipCur[slot] = { val: Infinity, locked: true };
+        state.expEquipSlot++; state.expEquipAt = now;
+        if (state.expEquipSlot >= EXP_GEAR_SLOTS.length) state.expEquipStep = 'plan';
+      }
+      return;
+    }
+    if (step === 'closing') {
+      const pop = document.querySelector('.exb-pop');
+      if (!pop) {
+        state.expEquipSlot++; state.expEquipAt = now;
+        state.expEquipStep = state.expEquipSlot >= EXP_GEAR_SLOTS.length ? 'plan' : 'slot';
+        return;
+      }
+      state.expEquipTries++;
+      if (now - state.expEquipAt > 400) {
+        state.expEquipAt = now;
+        if (state.expEquipTries > 6) { reset(); state.expEquipIdle = true; return; } // 关不掉详情卡：放弃本次
+        try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+      }
+      return;
+    }
+    if (step === 'plan') {
+      const cand = state.expEquipCand || {}, cur = state.expEquipCur || {};
+      const plan = [];
+      for (const slot of EXP_GEAR_SLOTS) {
+        const c = cand[slot], k = cur[slot];
+        if (!c || (k && k.locked)) continue;
+        const from = (k && k.val) || 0;
+        const better = expGearBetter(c, k);
+        if (better) plan.push({ slot, cand: c, from, empty: !k || from <= 0, statFrom: k?.statScore ?? null, statTo: c.statScore ?? null });
+      }
+      state.expEquipPlan = plan; state.expEquipIdx = 0; state.expEquipApplied = [];
+      state.expEquipAt = now;
+      if (!plan.length) {
+        log('大探险：当前已穿戴装备无需更换（PC 无更高评分/价值装备）');
+        state.expEquipStep = 'finish';
+        return;
+      }
+      const scoreTxt = (p) => {
+        if (p.statTo != null) return `，评分 ${p.statFrom != null ? Math.round(p.statFrom) : (p.empty ? '空槽' : '?')}→${Math.round(p.statTo)}`;
+        return `，评分 未解析（按价值 ${p.empty ? '空槽' : p.from}→${p.cand.val}）`;
+      };
+      log(`大探险：检测到 ${plan.length} 件可升级装备：` + plan.map((p) =>
+        `${EXP_GEAR_CN[p.slot] || p.slot}「${p.cand.name}」（价值 ${p.empty ? '空槽' : p.from}→${p.cand.val}${scoreTxt(p)}）`).join('、'));
+      state.expEquipStep = 'unmulti';                 // 关闭多选恢复网格，才能点物品弹详情/穿戴
+      return;
+    }
+    if (step === 'unmulti') {
+      if (!document.querySelector('.ex-batch')) { state.expEquipStep = 'apply'; state.expEquipAt = now; return; }
+      // .ex-batch 存在即处于多选模式；点击 .pcf-multi 关闭（不要依赖 on class，避免重绘不同步）
+      const multi = document.querySelector('.pcf-multi') ||
+        [...document.querySelectorAll('.ex-viewbar .pill')].find((b) => /选择|Seleccionar|Select/i.test(b.textContent || ''));
+      if (multi && now - state.expEquipAt > 500) { state.expEquipAt = now; try { multi.click(); } catch {} return; }
+      if (now - state.expEquipAt > 3500) { log('大探险：无法退出多选模式，跳过剩余装备'); reset(); state.expEquipIdle = true; }
+      return;
+    }
+    if (step === 'apply') {
+      const plan = state.expEquipPlan || [];
+      if (state.expEquipIdx >= plan.length) { state.expEquipStep = 'finish'; return; }
+      const p = plan[state.expEquipIdx];
+      const cells = [...document.querySelectorAll('.ex-pc .ex-grid .gcell:not(.empty)')];
+      let target = null;
+      for (const cell of cells) {
+        const info = expHubGearCellInfo(cell, null);
+        if (!info) continue;
+        if (info.slot === p.cand.slot && info.lv === p.cand.lv && info.r === p.cand.r && info.sh === p.cand.sh &&
+            (info.key === p.cand.key) && (!p.cand.name || info.name === p.cand.name)) { target = cell; break; }
+      }
+      if (!target) {
+        log(`大探险：未在 PC 网格找到候选装备「${p.cand.name}」，跳过`);
+        state.expEquipIdx++; state.expEquipAt = now;
+        return;
+      }
+      if (now - state.expEquipAt > 200) {
+        state.expEquipAt = now;
+        try { target.click(); } catch {}
+        state.expEquipStep = 'equipPop';
+      }
+      return;
+    }
+    if (step === 'equipPop') {
+      const pop = document.querySelector('.exb-pop');
+      if (pop) {
+        const equipBtn = pop.querySelector('.gc-act button.primary') || [...pop.querySelectorAll('.gc-act button')].find((b) => !b.classList.contains('ghost') && !b.disabled);
+        if (equipBtn) {
+          state.expEquipAt = now;
+          try { equipBtn.click(); } catch {}
+          state.expEquipStep = 'waiting';
+          return;
+        }
+        if (now - state.expEquipAt > 1000) {          // 没有穿戴按钮（可能不可装备）：关闭并跳过
+          const p0 = (state.expEquipPlan || [])[state.expEquipIdx];
+          log(`大探险：装备详情卡未找到穿戴按钮，跳过「${p0?.cand?.name || '装备'}」`);
+          try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+          state.expEquipIdx++; state.expEquipAt = now; state.expEquipStep = 'apply';
+        }
+        return;
+      }
+      if (now - state.expEquipAt > 1500) {
+        const p0 = (state.expEquipPlan || [])[state.expEquipIdx];
+        log(`大探险：点击装备「${p0?.cand?.name || '装备'}」后详情卡未弹出，跳过`);
+        state.expEquipIdx++; state.expEquipAt = now; state.expEquipStep = 'apply';
+      }
+      return;
+    }
+    if (step === 'waiting') {
+      const plan = state.expEquipPlan || [];
+      const p = plan[state.expEquipIdx];
+      if (!p) { state.expEquipStep = 'finish'; return; }
+      const slotCell = document.querySelector('.ex-doll .ex-slot.' + p.slot + ' .gcell');
+      const title = slotCell ? (slotCell.getAttribute('title') || slotCell.title || '') : '';
+      const lvTxt = slotCell ? String(slotCell.querySelector('.gcell-lv')?.textContent || '').replace(/[^\d]/g, '') : '';
+      const rTxt = slotCell ? (/\br(\d)\b/.exec(slotCell.className || '')?.[1] ?? '') : '';
+      const ok = !!slotCell && !slotCell.classList.contains('empty') && title === p.cand.name &&
+        lvTxt === String(p.cand.lv) && rTxt === String(p.cand.r);
+      if (ok || now - state.expEquipAt > 4000) {
+        if (ok) {
+          state.expEquipApplied.push({ slot: p.slot, name: p.cand.name, val: p.cand.val });
+          const sc = p.statTo != null
+            ? `，评分 ${p.statFrom != null ? Math.round(p.statFrom) : (p.empty ? '空槽' : '?')}→${Math.round(p.statTo)}`
+            : '，评分 未解析';
+          log(`大探险：穿戴 ${EXP_GEAR_CN[p.slot] || p.slot}「${p.cand.name}」（价值 ${p.empty ? '空槽' : p.from}→${p.cand.val}${sc}）`);
+        } else {
+          log(`大探险：穿戴「${p.cand.name}」后等待槽位更新超时，跳过`);
+        }
+        state.expEquipTries = 0;
+        state.expEquipAt = now;
+        state.expEquipStep = 'cleanup';
+      }
+      return;
+    }
+    if (step === 'cleanup') {
+      const pop = document.querySelector('.exb-pop');
+      if (pop) {
+        state.expEquipTries++;
+        if (now - state.expEquipAt > 350) {
+          state.expEquipAt = now;
+          try { pop.querySelector('.exb-pop-x')?.click(); } catch {}
+          if (state.expEquipTries > 5) { state.expEquipIdx++; state.expEquipTries = 0; state.expEquipStep = 'apply'; }
+        }
+        return;
+      }
+      state.expEquipTries = 0; state.expEquipIdx++; state.expEquipAt = now;
+      state.expEquipStep = state.expEquipIdx >= (state.expEquipPlan || []).length ? 'finish' : 'apply';
+      return;
+    }
+    if (step === 'finish') {
+      const ap = state.expEquipApplied || [];
+      if (ap.length) log(`大探险：自动穿戴完成 ${ap.length} 件装备`);
+      if (ap.length && cfg.expRepair && (cfg.expRepairScope || 'equipped') !== 'all') {
+        state.expRepairIdle = false; // 新换上的装备可能带磨损：让「只修已穿戴」流程在下一轮复检
+      }
+      reset(); state.expEquipIdle = true;
+      return;
+    }
+  }
+
+  // ==================== 大探险：PC 满且无法扩容时出售腾格 ====================
+  // 当 PC 已达容量且扩容按钮不存在（达上限）或福币不足时，游戏批量「可出售」已卖掉低价值普通/稀有物品，
+  // 剩余可批量出售的只有非锁定、非闪光的史诗/传说装备（cw=false，需要红色确认）。这里切多选+显示属性，
+  // 在 .pc-prow 行里按价值从低到高选择足够腾出空位的史诗/传说装备，出售并确认；若没有可卖项则记录建议。
+  function expHubOverflowSellTick(now) {
+    const reset = () => {
+      state.expOverflowStep = 'idle'; state.expOverflowAt = 0; state.expOverflowStartAt = 0;
+      state.expOverflowNeed = 1; state.expOverflowPicked = []; state.expOverflowSeal = false;
+    };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expOverflowStep !== 'idle' || state.expOverflowIdle || state.expOverflowStartAt) reset(); state.expOverflowIdle = false; return; }
+    if (!cfg.enabled || !cfg.expSell || !cfg.expOverflowSell) { if (state.expOverflowStep !== 'idle') reset(); state.expOverflowIdle = false; return; }
+    if (state.expOverflowIdle) return;
+    if (cfg.expRepair && !state.expRepairIdle) return;
+    if (cfg.expRefuge && !state.expRefugeIdle) return;
+    if (cfg.expEquip && !state.expEquipIdle) return;
+    if (cfg.expSell && !state.expSellIdle) return;
+    if (cfg.expExpand && !state.expExpandIdle) return; // 先尝试扩容
+    if (!state.expOverflowStartAt) state.expOverflowStartAt = now;
+    const step = state.expOverflowStep;
+    const modal = document.querySelector('.season-modal');
+    if (step === 'selling') {
+      if (modal) {
+        const err = (modal.querySelector('.err')?.textContent || '').trim();
+        if (err || now - state.expOverflowAt > 6000) {
+          log(`大探险：出售腾格失败${err ? '：' + err.slice(0, 60) : '（等待超时）'}`);
+          try { modal.querySelector('.cl-mbtns button.btn.ghost')?.click(); } catch {}
+          reset(); state.expOverflowIdle = true;
+        }
+        return;
+      }
+      if (now - state.expOverflowAt < 350) return;
+      const n = (state.expOverflowPicked || []).length;
+      if (n) log(`大探险：PC 已满且无法扩容，已出售 ${n} 件低价值史诗/传说装备腾出格子`);
+      reset(); state.expOverflowIdle = true;
+      return;
+    }
+    if (step === 'confirming') {
+      if (!modal) {
+        if (now - state.expOverflowAt > 2500) { log('大探险：出售腾格确认框未出现（超时）'); reset(); state.expOverflowIdle = true; }
+        return;
+      }
+      const ok = modal.querySelector('.cl-mbtns button.btn.red, .cl-mbtns button.btn.primary') || [...modal.querySelectorAll('.cl-mbtns button')].find((b) => !b.classList.contains('ghost'));
+      if (ok && now - state.expOverflowAt > 150) {
+        state.expOverflowStep = 'selling'; state.expOverflowAt = now;
+        try { ok.click(); } catch {}
+      } else if (now - state.expOverflowAt > 2500) { log('大探险：出售腾格未找到确认按钮（超时）'); reset(); state.expOverflowIdle = true; }
+      return;
+    }
+    if (modal || expHubModalOpen()) return;
+    if (step === 'idle' && document.querySelector('.exb-pop')) return;
+    // 检查 PC 是否满 & 是否无法扩容
+    const cap = document.querySelector('.ex-pc .ex-cap');
+    if (!cap) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const gear = tabs.find((b) => /装备|Equipo|Gear|Equip/i.test(b.textContent || '')) || tabs[1];
+      if (gear && !gear.classList.contains('on')) {
+        if (now - state.expOverflowAt > 500) { state.expOverflowAt = now; try { gear.click(); } catch {} }
+        return;
+      }
+      if (now - state.expOverflowStartAt > 6000) { reset(); state.expOverflowIdle = true; }
+      return;
+    }
+    if (step === 'idle') {
+      const capTxt = cap.querySelector('b')?.textContent || '';
+      const cm = /(\d+)\s*\/\s*(\d+)/.exec(capTxt);
+      const have = cm ? +cm[1] : 0, total = cm ? +cm[2] : 0;
+      const overCount = document.querySelectorAll('.ex-pc .ex-over .gcell:not(.empty)').length;
+      const full = !!document.querySelector('.ex-pc .ex-over') || (total > 0 && have >= total);
+      if (!full) { reset(); state.expOverflowIdle = true; return; }
+      const expandBtn = [...cap.querySelectorAll('button')].find((b) => !b.classList.contains('ex-tidy')) || null;
+      let canExpand = false;
+      if (expandBtn && !expandBtn.disabled) {
+        const nums = (expandBtn.textContent || '').match(/\d[\d.,\s]*/g) || [];
+        const cost = nums.length ? +(nums[nums.length - 1].replace(/[^\d]/g, '')) : 0;
+        let coins = null;
+        const curTxt = document.querySelector('.ex-cur.coins, .ex-cur.coins b')?.textContent || '';
+        if (curTxt) { const m2 = curTxt.match(/\d[\d.,\s]*/); if (m2) coins = +(m2[0].replace(/[^\d]/g, '')); }
+        canExpand = coins == null || cost <= coins;
+      }
+      if (canExpand) { reset(); state.expOverflowIdle = true; return; } // 能扩容则走扩容逻辑
+      state.expOverflowNeed = Math.max(1, Math.min(8, overCount || 1));
+      state.expOverflowPicked = [];
+      state.expOverflowAt = now; state.expOverflowStep = 'prep';
+      log(`大探险：PC 已满（${have}/${total}）且无法扩容，准备出售低价值史诗/传说装备腾出 ${state.expOverflowNeed} 格`);
+      return;
+    }
+    if (step === 'prep' || step === 'selecting') {
+      const batch = document.querySelector('.ex-batch');
+      if (step === 'prep') {
+        if (!batch) {
+          const multi = document.querySelector('.pcf-multi');
+          if (multi && !(multi.classList.contains('on') || multi.getAttribute('aria-pressed') === 'true')) {
+            if (now - state.expOverflowAt > 400) { state.expOverflowAt = now; try { multi.click(); } catch {} }
+            return;
+          }
+          if (now - state.expOverflowStartAt > 8000) { reset(); state.expOverflowIdle = true; }
+          return;
+        }
+        if (document.querySelector('.ex-pc .picked, .pc-prow.picked')) { reset(); state.expOverflowIdle = true; return; } // 用户勾选不打扰
+        if (expHubAllFilterReady(now)) return;
+        const sws = [...batch.querySelectorAll('.pcb-sw')];
+        const statsSw = sws.find((b) => /显示属性|Ver estadísticas|Show stats/i.test((b.textContent || '') + (b.title || ''))) || sws[0];
+        if (statsSw) {
+          const isOn = statsSw.classList.contains('on') || statsSw.getAttribute('aria-pressed') === 'true';
+          if (!isOn) {
+            if (now - state.expOverflowAt > 400) { state.expOverflowAt = now; try { statsSw.click(); } catch {} }
+            return;
+          }
+        }
+        state.expOverflowStep = 'selecting'; state.expOverflowAt = now;
+        return;
+      }
+      if (!batch) { if (now - state.expOverflowAt > 1500) { reset(); state.expOverflowIdle = true; } return; }
+      const rows = [...document.querySelectorAll('.ex-pc .pc-prow')];
+      if (!rows.length) return;
+      const pickedCount = rows.filter((r) => r.classList.contains('picked')).length;
+      if (pickedCount < state.expOverflowNeed) {
+        const cands = [];
+        for (const row of rows) {
+          if (row.classList.contains('picked') || row.classList.contains('prot')) continue;
+          const g = row.querySelector('.gcell'); if (!g) continue;
+          const cls = g.className || '';
+          if (/\bloot\b|\buse\b/.test(cls) || g.classList.contains('shiny') || g.querySelector('.gcell-lock') || expIsSetGearCell(g)) continue; // 套装不自动出售
+          const rm = /\br([34])\b/.exec(cls);
+          if (!rm) continue; // 仅史诗/传说装备可批量卖（普通/稀有高价值 ui 会拒绝）
+          const valTxt = row.querySelector('.pc-pval')?.textContent || '';
+          const val = +valTxt.replace(/[^\d]/g, '') || 0;
+          const lvTxt = (g.querySelector('.gcell-lv')?.textContent || '').replace(/[^\d]/g, '');
+          cands.push({ row, val, rarity: +rm[1], lv: lvTxt || '', name: g.getAttribute('title') || g.title || '' });
+        }
+        cands.sort((a, b) => a.val - b.val); // 优先卖最低价值
+        if (!cands.length) {
+          // 提供出售方案提示：找最低价值的受保护普通/稀有或锁定物品
+          let tip = null;
+          for (const row of rows) {
+            const g = row.querySelector('.gcell'); if (!g) continue;
+            if (g.classList.contains('shiny') || g.querySelector('.gcell-lock') || expIsSetGearCell(g)) continue;
+            if (/\bloot\b|\buse\b/.test(g.className || '')) continue;
+            const val = +(row.querySelector('.pc-pval')?.textContent || '').replace(/[^\d]/g, '') || 0;
+            if (!tip || val < tip.val) tip = { name: g.getAttribute('title') || g.title || '装备', val, r: (/\br(\d)\b/.exec(g.className || '') || [0, 0])[1] };
+          }
+          log(`大探险：PC 已满且无法扩容，没有可批量出售的低价值史诗/传说装备` +
+            (tip ? `；建议手动出售最低价值装备「${EXP_RAR_CN[Math.min(4, +tip.r || 0)]} ${tip.name}」（价值 ${tip.val}）` : ''));
+          reset(); state.expOverflowIdle = true;
+          return;
+        }
+        const pick = cands[0];
+        if (now - state.expOverflowAt > 250) {
+          state.expOverflowAt = now;
+          state.expOverflowPicked.push({ name: pick.name, val: pick.val });
+          log(`大探险：出售方案：选择低价值「${EXP_RAR_CN[pick.rarity] || '史诗'}${pick.lv ? ` Lv.${pick.lv}` : ''} ${pick.name}」（价值 ${pick.val}）`);
+          try { pick.row.click(); } catch {}
+        }
+        return;
+      }
+      // 已选够 → 打开出售并确认
+      const firstRow = batch.querySelector('.pcb-row:not(.pcb-picks)');
+      const sellBtn = (firstRow && firstRow.querySelector('button.primary')) || [...(firstRow?.querySelectorAll('button') || [])].find((b) => /出售|Vender|Sell/i.test(b.textContent || '') && !b.classList.contains('off') && !b.disabled);
+      if (sellBtn && !sellBtn.disabled && now - state.expOverflowAt > 200) {
+        state.expOverflowStep = 'confirming'; state.expOverflowAt = now;
+        try { sellBtn.click(); } catch {}
+      } else if (now - state.expOverflowAt > 1800) { log('大探险：出售腾格未找到出售按钮（超时）'); reset(); state.expOverflowIdle = true; }
+      return;
+    }
+  }
+
+  // ==================== 大探险：清空 PC 溢出（临时背包）物品 ====================
+  // build mxx4lhb2 源码实证：撤离后战利品先存入比尔 PC（stash）；PC 满时多出的物品进入 overflow(over)，
+  // 渲染为 .ex-pc .ex-over。游戏用 Dd(e)=ln(e) 阻止开局：over.length>0 时 .ex-go 带 .off，
+  // 提示「Tu PC está desbordado: vende, recicla o guarda {n} objetos antes de salir.」。
+  // 出售/扩容腾出 PC 格后 over 会回到 PC；若仍剩溢出且没有可卖的低价值史诗/传说装备，
+  // 切到「装备 → 准备」页（PC、Mochila、安全口袋、溢出区同屏），逐件点 .ex-over 物品打开详情卡，
+  // 点击 .gc-act 里的「A la mochila / 放入背包」（{a:'pack'}）把溢出物品移入背包；
+  // 背包满时优先用空的「Al bolsillo seguro / 安全口袋」（{a:'pocket'}，永久安全，容量 1）兜底。
+  // 清空 over 后游戏不再阻止开局；套装(set-*)不自动出售/丢弃。
+  function expHubOverflowPackTick(now) {
+    const reset = () => {
+      state.expOverflowPackStep = 'idle'; state.expOverflowPackAt = 0; state.expOverflowPackStartAt = 0;
+      state.expOverflowPackDone = 0; state.expOverflowPackTries = 0; state.expOverflowPackOverCount = 0;
+      state.expOverflowPackToPocket = false; state.expOverflowPackName = '';
+    };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expOverflowPackStep !== 'idle' || state.expOverflowPackIdle || state.expOverflowPackStartAt) reset(); state.expOverflowPackIdle = false; return; }
+    if (!cfg.enabled || !cfg.expOverflowPack) { if (state.expOverflowPackStep !== 'idle') reset(); state.expOverflowPackIdle = false; return; }
+    if (state.expOverflowPackIdle) return;
+    if (cfg.expRepair && !state.expRepairIdle) return;
+    if (cfg.expRefuge && !state.expRefugeIdle) return;
+    if (cfg.expEquip && !state.expEquipIdle) return;
+    if (cfg.expSell && !state.expSellIdle) return;
+    if (cfg.expExpand && !state.expExpandIdle) return;
+    if (cfg.expSell && cfg.expOverflowSell && !state.expOverflowIdle) return; // 先尝试扩容 / 出售腾格
+    if (!state.expOverflowPackStartAt) state.expOverflowPackStartAt = now;
+    if (expHubModalOpen()) return;
+    const step = state.expOverflowPackStep;
+    if (step === 'opening') {
+      const pop = document.querySelector('.exb-pop');
+      const actRoot = pop || document.querySelector('.ex-stage.prep');
+      const btns = actRoot ? [...actRoot.querySelectorAll('.gc-act button')] : [];
+      if (!btns.length) {
+        if (now - state.expOverflowPackAt > 1500) {
+          log(`大探险：点击溢出物品「${state.expOverflowPackName || '物品'}」后详情卡未出现，无法移入背包`);
+          try { document.querySelector('.exb-pop-x')?.click(); } catch {}
+          reset(); state.expOverflowPackIdle = true;
+        }
+        return;
+      }
+      const wantPocket = !!state.expOverflowPackToPocket;
+      const pocketRe = /bolsillo|pocket|口袋/i;
+      const bagRe = /mochila|backpack|\bbag\b|背包/i;
+      const btn = btns.find((b) => {
+        if (b.disabled || b.classList.contains('off')) return false;
+        const tx = ((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
+        if (wantPocket) return pocketRe.test(tx);
+        return !pocketRe.test(tx) && bagRe.test(tx);
+      });
+      if (!btn) {
+        log(`大探险：溢出物品详情卡没有「${wantPocket ? '放入安全口袋' : '放入背包'}」按钮，跳过`);
+        try { document.querySelector('.exb-pop-x')?.click(); } catch {}
+        reset(); state.expOverflowPackIdle = true;
+        return;
+      }
+      if (now - state.expOverflowPackAt > 150) {
+        state.expOverflowPackAt = now;
+        try { btn.click(); } catch {}
+        state.expOverflowPackStep = 'waiting'; state.expOverflowPackAt = now;
+      }
+      return;
+    }
+    if (step === 'waiting') {
+      const overCount = document.querySelectorAll('.ex-over .gcell:not(.empty)').length;
+      if (overCount < (state.expOverflowPackOverCount || 0)) {
+        state.expOverflowPackDone = (state.expOverflowPackDone || 0) + 1;
+        log(`大探险：PC 溢出物品「${state.expOverflowPackName || '物品'}」放入${state.expOverflowPackToPocket ? '安全口袋' : '背包'}（剩余溢出 ${overCount} 件）`);
+        try { document.querySelector('.exb-pop-x')?.click(); } catch {}
+        state.expOverflowPackStep = 'idle'; state.expOverflowPackAt = now;
+        return;
+      }
+      if (now - state.expOverflowPackAt > 4000) {
+        log(`大探险：移动溢出物品「${state.expOverflowPackName || '物品'}」超时（可能背包已满或操作未生效）`);
+        try { document.querySelector('.exb-pop-x')?.click(); } catch {}
+        reset(); state.expOverflowPackIdle = true;
+      }
+      return;
+    }
+    // idle：先确保处于「装备 → 准备」页（.ex-packs / .ex-pocket / .ex-over 同屏）
+    if (!document.querySelector('.ex-packs')) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const gear = tabs.find((b) => /装备|Equipamiento|Equipo|Gear|Equip/i.test(b.textContent || '')) || tabs[1];
+      if (gear && !gear.classList.contains('on')) {
+        if (now - state.expOverflowPackAt > 500) { state.expOverflowPackAt = now; try { gear.click(); } catch {} }
+        return;
+      }
+      const views = [...document.querySelectorAll('.exb-views button')];
+      if (views.length) {
+        const prepV = views.find((b) => /准备|Preparación|Prep/i.test(b.textContent || '')) || views[0];
+        if (prepV && !prepV.classList.contains('on')) {
+          if (now - state.expOverflowPackAt > 500) { state.expOverflowPackAt = now; try { prepV.click(); } catch {} }
+          return;
+        }
+      }
+      if (now - state.expOverflowPackStartAt > 8000) {
+        log('大探险：未找到「装备 → 准备」页面，无法处理 PC 溢出物品');
+        reset(); state.expOverflowPackIdle = true;
+      }
+      return;
+    }
+    // 出售腾格可能留下多选模式：先退出多选恢复普通网格
+    if (document.querySelector('.ex-batch')) {
+      const multi = document.querySelector('.pcf-multi') ||
+        [...document.querySelectorAll('.ex-viewbar .pill')].find((b) => /选择|Seleccionar|Select/i.test(b.textContent || ''));
+      if (multi && now - state.expOverflowPackAt > 500) { state.expOverflowPackAt = now; try { multi.click(); } catch {} return; }
+      if (now - state.expOverflowPackAt > 3500) {
+        log('大探险：无法退出多选模式，跳过溢出物品转移');
+        reset(); state.expOverflowPackIdle = true;
+      }
+      return;
+    }
+    if (document.querySelector('.exb-pop')) return; // 用户详情卡开着：不抢操作
+    const overCells = [...document.querySelectorAll('.ex-over .gcell:not(.empty)')];
+    if (!overCells.length) {
+      if (state.expOverflowPackDone > 0) log(`大探险：PC 溢出物品已清空（共移入 ${state.expOverflowPackDone} 件），可正常开启下一局`);
+      reset(); state.expOverflowPackIdle = true;
+      return;
+    }
+    // 读背包/安全口袋空位
+    const hdr = document.querySelector('.ex-packs header small')?.textContent || '';
+    const bm = /(\d+)\s*\/\s*(\d+)/.exec(hdr);
+    const bagFree = bm ? Math.max(0, +bm[2] - +bm[1])
+      : [...document.querySelectorAll('.ex-packs .ex-grid.bag .gcell.empty')].length;
+    const pocketCell = document.querySelector('.ex-pocket .gcell');
+    const pocketFree = !!pocketCell && pocketCell.classList.contains('empty');
+    if (bagFree <= 0 && !pocketFree) {
+      if (now - (state.expOverflowPackLogAt || 0) > 15000) {
+        state.expOverflowPackLogAt = now;
+        log(`大探险：PC 溢出 ${overCells.length} 件物品，但背包和安全口袋都已满，无法移入；请手动出售/回收/整理后重试`);
+      }
+      return;
+    }
+    if ((state.expOverflowPackTries || 0) >= 30) {
+      log('大探险：溢出物品转移次数达到上限，停止本次转移');
+      reset(); state.expOverflowPackIdle = true;
+      return;
+    }
+    const rarityOf = (cell) => {
+      const m = /\br(\d)\b/.exec(cell.className || '');
+      return (m ? +m[1] : 0) + (cell.classList.contains('shiny') ? 10 : 0);
+    };
+    // 背包放不下全部溢出时才用安全口袋（优先放最高稀有度/闪光物品，剩余继续放背包）
+    const usePocket = pocketFree && (bagFree <= 0 || overCells.length > bagFree);
+    let pick = overCells[0];
+    if (usePocket) {
+      pick = overCells.reduce((a, b) => (rarityOf(b) > rarityOf(a) ? b : a), overCells[0]);
+    }
+    const rawTitle = (pick.getAttribute('title') || pick.title || '').trim();
+    const name = rawTitle.split(/\n/)[0].slice(0, 48) || '物品';
+    state.expOverflowPackToPocket = usePocket;
+    state.expOverflowPackName = name;
+    state.expOverflowPackOverCount = overCells.length;
+    if (now - state.expOverflowPackAt > 200) {
+      state.expOverflowPackAt = now;
+      state.expOverflowPackTries = (state.expOverflowPackTries || 0) + 1;
+      try { pick.click(); } catch {}
+      state.expOverflowPackStep = 'opening';
+    }
+  }
+
+  // ==================== 大探险：基地 PC 自动售卖（build mxx4lhb2 源码实证）====================
+  // 基地「装备」页（exb-tab）里比尔的电脑 stash 支持多选批量出售：.pcf-multi 开启多选后
+  // .pcb-picks 第一个按钮 = 「Lo vendible / 可出售」，按游戏官方安全规则筛选（非锁定/非闪光/
+  // 非史诗传说，且普通稀有价值 <150 代币），.pcb-picks 最后一个按钮 = 「Ninguno / 无」清空选择，
+  // .pcb-sw 最后一个开关 = 「Conservar materiales / 保留材料」；点出售按钮 → .season-modal 确认框。
+  // 逻辑：进入基地（.exb-frame/.exb-body）后每会话执行一次：切装备页 → 开多选 → 设置保留材料
+  // → 清空旧选择 → 选「可出售」→ 出售 → 确认，完成后日志记录数量；不抢用户其它弹窗。
+  function expHubSellTick(now) {
+    const reset = () => { state.expSellStep = 'idle'; state.expSellAt = 0; state.expSellPending = 0; state.expSellCount = 0; state.expSellPrune = 0; };
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    if (!hub) { if (state.expSellStep !== 'idle' || state.expSellIdle) reset(); state.expSellIdle = false; return; }
+    if (!cfg.enabled || !cfg.expSell) { if (state.expSellStep !== 'idle') reset(); state.expSellIdle = false; return; }
+    if (state.expSellIdle) return;
+    if (cfg.expRepair && !state.expRepairIdle) return; // 等修理/设施/穿戴完成后再卖
+    if (cfg.expRefuge && !state.expRefugeIdle) return;
+    if (cfg.expEquip && !state.expEquipIdle) return; // 等自动穿戴先完成（避免争用多选/装备页）
+    const modal = document.querySelector('.season-modal');
+    if (state.expSellStep === 'selling') {
+      if (modal) {
+        const err = (modal.querySelector('.err')?.textContent || '').trim();
+        if (err || now - state.expSellAt > 6000) {
+          if (now - (state.expSellLogAt || 0) > 5000) { state.expSellLogAt = now; log('大探险：自动售卖失败' + (err ? '：' + err.slice(0, 60) : '（等待超时）')); }
+          try { modal.querySelector('.cl-mbtns button.btn.ghost')?.click(); } catch {}
+          reset(); state.expSellIdle = true;
+        }
+        return;
+      }
+      if (now - state.expSellAt < 350) return;
+      const cnt = state.expSellCount || 0;
+      if (cnt && now - (state.expSellLogAt || 0) > 800) {
+        state.expSellLogAt = now;
+        log(`大探险：自动售卖完成 ${cnt} 件可出售战利品（${cfg.expSellMats ? '含材料' : '保留材料'}；自动保留锁定/闪光/史诗+）`);
+      }
+      reset(); state.expSellIdle = true;         // 本次进入基地处理完毕，避免反复切页/抢操作
+      return;
+    }
+    if (state.expSellStep === 'confirming') {
+      if (!modal) {
+        if (now - state.expSellAt > 2500) { state.expSellLogAt = now; log('大探险：自动售卖确认框未出现（超时）'); reset(); state.expSellIdle = true; }
+        return;
+      }
+      const ok = modal.querySelector('.cl-mbtns button.btn.primary, .cl-mbtns button.btn.red') || [...modal.querySelectorAll('.cl-mbtns button')].find((b) => !b.classList.contains('ghost'));
+      if (ok && now - state.expSellAt > 150) {
+        const m = /\d+/.exec(ok.textContent || '');
+        state.expSellCount = state.expSellPending || (m ? +m[0] : 0);
+        state.expSellStep = 'selling'; state.expSellAt = now;
+        log(`大探险：确认出售 ${state.expSellCount} 件（${cfg.expSellMats ? '含材料' : '保留材料'}）`);
+        try { ok.click(); } catch {}
+      } else if (now - state.expSellAt > 2500) {
+        log('大探险：自动售卖未找到确认按钮（超时）');
+        reset(); state.expSellIdle = true;
+      }
+      return;
+    }
+    if (modal || expHubModalOpen()) return; // 用户打开了其它弹窗/结算界面：不抢操作
+    const batch = document.querySelector('.ex-batch');
+    const hasPicked = () => !!document.querySelector('.ex-pc .picked, .pc-prow.picked'); // 选中标记在 PC 网格/列表里，不在 .ex-batch 内
+    if (state.expSellStep === 'selecting') {
+      if (!batch) { if (now - state.expSellAt > 1500) { log('大探险：自动售卖选择后界面未就绪（超时）'); reset(); state.expSellIdle = true; } return; }
+      const picked = document.querySelector('.ex-pc .picked, .pc-prow.picked');
+      if (!picked) {
+        if (now - state.expSellAt > 1500) { log('大探险：点击「可出售」后未选中任何物品（超时）'); reset(); state.expSellIdle = true; }
+        return;
+      }
+      // 「Lo vendible / 可出售」会选中低价值钥匙与路线卡牌，自动售卖前把它们取消勾选保留下来
+      const pickedEls = [...document.querySelectorAll('.ex-pc .picked')];
+      const isKeepKind = (el) => {
+        const g = el.matches?.('.gcell') ? el : el.querySelector?.('.gcell');
+        if (!g) return false;
+        return /\bk-(key|card)\b/.test(g.className || '') || expIsSetGearCell(g);
+      };
+      const keepEl = pickedEls.find(isKeepKind);
+      if (keepEl) {
+        if ((state.expSellPrune || 0) >= 200) { // 取消勾选次数上限，绝不在仍勾选关键物品时自动出售
+          log('大探险：仍有钥匙/路线卡牌/套装被选中，取消本次自动售卖');
+          reset(); state.expSellIdle = true;
+          return;
+        }
+        if (now - state.expSellAt > 150) {
+          state.expSellAt = now; state.expSellPrune = (state.expSellPrune || 0) + 1;
+          if (state.expSellPrune === 1) log('大探险：保留钥匙 / 路线卡牌 / 套装装备，不自动出售');
+          try { keepEl.click(); } catch {}
+        }
+        return;
+      }
+      const row = batch.querySelector('.pcb-row:not(.pcb-picks)');
+      const sellBtn = (row && row.querySelector('button.primary')) || [...(row?.querySelectorAll('button') || [])].find((b) => /出售|Vender|Sell/i.test(b.textContent || '') && !b.classList.contains('off') && !b.disabled);
+      if (sellBtn && !sellBtn.disabled && !sellBtn.classList.contains('off') && now - state.expSellAt > 150) {
+        const m = /\d+/.exec(sellBtn.textContent || '');
+        state.expSellPending = m ? +m[0] : (state.expSellPending || 1);
+        state.expSellStep = 'confirming'; state.expSellAt = now;
+        log(`大探险：已选中可出售物品，点击出售 ${state.expSellPending} 件`);
+        try { sellBtn.click(); } catch {}
+        return;
+      }
+      if (now - state.expSellAt > 1800) { log('大探险：已选中物品但未找到出售按钮（超时）'); reset(); state.expSellIdle = true; }
+      return;
+    }
+    if (!batch) {
+      const tabs = [...document.querySelectorAll('.exb-tab')];
+      if (!tabs.length) return;
+      const gear = tabs.find((b) => /装备|Equipo|Gear|Equip/i.test(b.textContent || '')) || tabs[1];
+      if (gear && !gear.classList.contains('on')) {
+        if (now - state.expSellAt > 500) { state.expSellAt = now; try { gear.click(); } catch {} }
+        return;
+      }
+      const multi = document.querySelector('.pcf-multi');
+      if (multi && !(multi.classList.contains('on') || multi.getAttribute('aria-pressed') === 'true')) {
+        if (now - state.expSellAt > 500) { state.expSellAt = now; try { multi.click(); } catch {} }
+        return;
+      }
+      return;
+    }
+    if (expHubAllFilterReady(now)) return;       // 先切回「全部」分类并清掉隐藏筛选，才能把所有类别一起卖
+    const sws = [...batch.querySelectorAll('.pcb-sw')];
+    if (sws.length) {                            // 保留材料开关：默认开启，expSellMats=true 时关闭
+      const keep = sws.find((b) => /保留材料|Conservar materiales|Keep materials/i.test((b.textContent || '') + (b.title || ''))) || sws[sws.length - 1];
+      const isOn = keep.classList.contains('on') || keep.getAttribute('aria-pressed') === 'true';
+      if (isOn !== !cfg.expSellMats) {
+        if (now - state.expSellAt > 350) { state.expSellAt = now; try { keep.click(); } catch {} }
+        return;
+      }
+    }
+    if (hasPicked()) {                           // 用户自己已勾选物品：不打扰、不误卖
+      reset(); state.expSellIdle = true;
+      return;
+    }
+    const picks = batch.querySelector('.pcb-picks');
+    const sellPick = picks && picks.querySelector('button:not(.pcb-r)'); // 第一个按钮 = 可出售 / Lo vendible
+    if (!sellPick) return;
+    const m = /\d+/.exec(sellPick.textContent || '');
+    const nSellable = m ? +m[0] : 0;
+    if (sellPick.disabled || sellPick.classList.contains('off') || nSellable <= 0) {
+      log('大探险：PC 没有可出售物品（自动售卖结束）');
+      reset(); state.expSellIdle = true;         // 本次进入基地没有可出售物品
+      return;
+    }
+    if (now - state.expSellAt > 400) {
+      state.expSellPending = nSellable;
+      state.expSellStep = 'selecting';
+      state.expSellAt = now;
+      log(`大探险：自动售卖开始，可出售 ${nSellable} 件（${cfg.expSellMats ? '含材料' : '保留材料'}）`);
+      try { sellPick.click(); } catch {}
+    }
   }
 
   // ===== 卡比兽 / 祭坛祝福自动选择方案（build mxvoz5gb 源码实证）=====
@@ -1207,6 +3720,39 @@
     : /与师父决斗|Duelo con el maestro|Duel with the master/i.test(txt) ? 'master' : '';
   const dojoBeltFromText = (txt) => /黑带|negro|black/i.test(txt) ? 3 : /棕带|marr[oó]n|brown/i.test(txt) ? 2 : 1;
 
+  // ===== 招式风格自动选择方案（build mxvoz5gb 源码实证）=====
+  //   招式到 4 级弹 Estilo de {move} → cardsWindow 两张卡：
+  //     敏捷 agile：cd×0.8、dmg×0.9、status×1（-20% 冷却 -10% 伤害，出手更频繁）
+  //     强力 strong：dmg×1.3、status×1.15、cd×1.2（+30% 伤害 +15% 异常几率，但 +20% 冷却）
+  //   实际冷却 = max(0.3s, def.cd × mods.cd × styleCd / attackSpeed)（machine.js Nn，最小冷却常量 0.3）。
+  //   方案：按有效输出 = 每击伤害 / 实际冷却比较（纯功能招式 dmg=0 → 选冷却更短的敏捷）：
+  //     通常敏捷持续输出/状态触发更高（1.125× vs 1.083×；状态频率 1.25× vs 0.958×）；
+  //     只有等效基础冷却 def.cd×mods.cd/attackSpeed 低于 ~0.36s 时，敏捷的 -20% 冷却撞到 0.3s 下限被吃掉，
+  //     强力的 +30% 伤害白赚 → 选强力。
+  const STYLE_MIN_CD = 0.3;
+  function pickMoveStyle(run, nvCards, title) {
+    const cText = (c) => (c.textContent || '').replace(/\s+/g, ' ');
+    const agileCard = nvCards.find((c) => /敏捷风格|敏捷風格|Estilo Ágil|Agile Style|素早い|敏捷/i.test(cText(c)) || /−20\s*%|−10\s*%/.test(cText(c)))
+      || nvCards[0];
+    const strongCard = nvCards.find((c) => /强力风格|強力風格|强攻|Estilo Fuerte|Strong Style|パワー|强力/i.test(cText(c)) || /\+30\s*%/.test(cText(c)))
+      || nvCards[1] || nvCards[0];
+    const moves = run?.player?.moves || [];
+    const t = (title || '').toLowerCase();
+    const move = moves.find((m) => m && !m.style && (m.level || 0) >= 4 && m.def?.name && t.includes(String(m.def.name).toLowerCase()))
+      || moves.find((m) => m && !m.style && (m.level || 0) >= 4)
+      || null;
+    if (!move?.def || agileCard === strongCard) return { card: agileCard, key: 'agile', why: '未匹配到招式，默认敏捷' };
+    const as = Math.max(0.2, run?.player?.stats?.attackSpeed || 1);
+    const base = Math.max(0, (move.def.cd ?? 1) * (move.mods?.cd ?? 1) / as); // 未算风格前的等效冷却
+    const agileDps = base > 0 ? 0.9 / Math.max(STYLE_MIN_CD, base * 0.8) : 0;
+    const strongDps = base > 0 ? 1.3 / Math.max(STYLE_MIN_CD, base * 1.2) : 0;
+    const hasDmg = (move.def.dmg ?? 0) > 0;
+    if (hasDmg && strongDps > agileDps + 1e-6) {
+      return { card: strongCard, key: 'strong', why: `冷却 ${base.toFixed(2)}s 撞下限，强力输出 ${strongDps.toFixed(2)} > 敏捷 ${agileDps.toFixed(2)}` };
+    }
+    return { card: agileCard, key: 'agile', why: `冷却 ${base.toFixed(2)}s，敏捷持续输出更高` };
+  }
+
   // ==================== 其它弹窗：最简单的处理方式 ====================
   // 第 1 步（弹窗出现 2.5 秒后）：选第一个能选的——
   //   商店：第一个买得起的；老虎机：转一次；其它卡片弹窗（遗物、百变怪、多边兽、道场、契约…）：第一张能点的卡。
@@ -1218,8 +3764,111 @@
     if (!m || !run || run.state === 'over' || m.classList.contains('sm-modal') || !checkAllowed(run)[0]) { // 排名检测
       state.modalEl = m || null; if (!m) state.modalOurs = false; return;
     }
-    if (m.querySelector('.card.offer')) return;  // 升级弹窗交给 levelUp()
+    if (m.querySelector('.card.offer') && !m.classList.contains('hy-modal')) return;  // 升级弹窗交给 levelUp()（引梦貘人课程卡由下面处理）
     if (m.querySelector('.pz-end')) return;      // 暂停菜单：永远不碰
+    // ===== 引梦貘人（Hypno，.hy-modal，中文名「引梦貘人」，build mxvoz5gb 源码实证）=====
+    //   showForget 视图切换都是新建 .modal：
+    //   ① list 视图（.hy-panel）：.hy-lesson.ready 且有空招式槽时显示「Aprender ahora」按钮 →
+    //      点击进入 lesson 视图（3 张 .card.offer 免费课程，由 offerCard 直接渲染，不走 showLevelUp 钩子）；
+    //      若无空槽但课程就绪，先忘掉一个伤害占比 ≤8% 的弱招式（.hy-list:not(.hy-vits) .hy-row，
+    //      跳过融合/合并/方案/收藏）即可触发免费课程（df(e) && f()，普通招式单击即确认）。
+    //   ② lesson 视图（.cards .card.offer）：按方案/收藏徽标（.bp-badge/.bp-on）优先 + 招式质量评分选最优卡。
+    //   ③ 无课可学/无弱招可换时直接点 .shop-exit「就绪/Listo」关闭；开关 autoHypno 关掉则不进入此分支。
+    if (m.classList.contains('hy-modal') && cfg.autoHypno !== false) {
+      const hy = m;
+      if (state.hypnoEl !== hy) { state.hypnoEl = hy; state.hypnoAt = now; state.hypnoActed = false; return; } // 新视图等渲染稳定
+      if (now - state.hypnoAt < 500) return;
+      if (state.hypnoActed) {                        // 操作后界面没切走 → 不再重复点，直接关闭
+        if (now - (state.hypnoActAt || 0) > 700) {
+          (hy.querySelector('.shop-exit') || hy.querySelector('.actions button.btn.ghost'))?.click();
+        }
+        return;
+      }
+      const hyCards = [...hy.querySelectorAll('.cards .card.offer')];
+      if (hyCards.length) {                          // 免费课程 3 选 1：方案 > 收藏 > 招式质量
+        const scored = hyCards.map((c, i) => {
+          const name = (c.querySelector('h3')?.textContent || '').trim();
+          const badge = c.querySelector('.bp-badge');
+          const fav = !!(badge && badge.classList.contains('fav'));
+          let sc = (c.classList.contains('bp-on') || badge) ? (fav ? 10000 : 20000) : 0;
+          const inf = state.cardInfos.get(name);
+          if (inf) sc += Math.min(1400, moveQuality(inf, null) * 40) + typeSynergy(run, inf);
+          return { c, i, name, sc, tag: badge ? (fav ? '[收藏]' : '[方案]') : '' };
+        });
+        const best = scored.reduce((a, b) => (b.sc > a.sc ? b : a));
+        state.hypnoActed = true; state.hypnoActAt = now;
+        best.c.click();
+        log(`引梦貘人：免费课程选第 ${best.i + 1} 个${best.name ? `「${best.name}」` : ''}${best.tag}${best.sc ? `（评分 ${Math.round(best.sc)}）` : ''}`);
+        return;
+      }
+      const learnBtn = hy.querySelector('.hy-lesson.ready button.btn.purple');   // 有空槽且课程就绪：直接领免费课程
+      if (learnBtn && !learnBtn.disabled) {
+        state.hypnoActed = true; state.hypnoActAt = now;
+        learnBtn.click();
+        log('引梦貘人：领取免费课程');
+        return;
+      }
+      // 无空槽但课程就绪：用伤害占比 ≤8% 的弱招式换一次免费课程（融合/合并/方案/收藏不动）
+      if (hy.querySelector('.hy-lesson.ready')) {
+        const slots = (run.player?.moves || []).map((mv, i) => ({ mv, i })).filter((x) => x.mv);
+        const rows = [...hy.querySelectorAll('.hy-list:not(.hy-vits) .hy-row')];
+        let weak = null;
+        rows.forEach((row, j) => {
+          const sl = slots[j]; if (!sl) return;
+          const mv = sl.mv;
+          const btn = row.querySelector('button.btn.red.small');
+          if (!btn || btn.disabled) return;
+          if (row.querySelector('.hy-mem.warn') || mv.def?.fusion || mv.link) return; // 融合/合并跳过
+          const oLike = { kind: 'upMove', slot: sl.i };
+          if (inPlan(run, oLike) || isFav(run, oLike)) return;
+          const shareTxt = row.querySelector('.hy-share span')?.textContent || '';
+          const mt = /(\d+(?:[.,]\d+)?)\s*%/.exec(shareTxt);
+          const pct = mt ? +mt[1].replace(',', '.') : 0;                        // 「Aún sin daño」→ 0%
+          if (pct > 8) return;
+          if (!weak || pct < weak.pct) weak = { btn, pct, name: mv.def?.name || '' };
+        });
+        if (weak) {
+          state.hypnoActed = true; state.hypnoActAt = now;
+          weak.btn.click();
+          log(`引梦貘人：遗忘「${weak.name}」（伤害占比 ${weak.pct}%），换免费课程`);
+          return;
+        }
+      }
+      state.hypnoActed = true; state.hypnoActAt = now;
+      hy.querySelector('.shop-exit')?.click();       // 没课可学/没有值得换的弱招式 → 直接关闭
+      log('引梦貘人：暂不需要学习或遗忘，关闭');
+      return;
+    }
+    // ===== 多边兽祭坛（Porygon，showTrade：.card.pact.trade，build mxvoz5gb 源码实证）=====
+    //   interactNow case porygon → $jmt6rc → ui.showTrade(title 'Altar de Porygon / 多边兽祭坛')，
+    //   e.data.offers = Nt() 生成的 3 组 {key:`gain>loss`, name, boon, bane, item}；卡片顺序 = offers 顺序。
+    //   选中后 hs/Pt 写入 run.recompiled 并 dim 祭坛（一局一次）；跳过则点「Ahora no」不消耗。
+    if (cfg.useNpc && cfg.autoPorygon !== false && m.querySelector('.card.pact.trade') &&
+        /Porygon|多边兽/i.test(m.querySelector('h1')?.textContent || '')) {
+      if (state.porygonEl !== m) { state.porygonEl = m; state.porygonAt = now; return; }
+      if (now - state.porygonAt < 500) return;
+      const po = (run.interactables?.list || []).find((o) => o.kind === 'porygon' && Array.isArray(o.data?.offers));
+      const offers = po?.data?.offers || [];
+      const cards = [...m.querySelectorAll('.card.pact.trade')];
+      let bestIdx = -1, bestScore = 0;
+      for (let i = 0; i < cards.length; i++) {
+        const of = offers[i], key = of?.key || '';
+        if (!of || of.off || cards[i].classList.contains('off')) continue;
+        const [g, l] = key.split('>');
+        const gw = PORYGON_STAT_W[g] ?? 20, lw = PORYGON_STAT_W[l] ?? 20;
+        const score = gw * (PORYGON_GAIN[g] ?? 20) - lw * (PORYGON_LOSS[l] ?? 20);
+        if (score > bestScore) { bestScore = score; bestIdx = i; }
+      }
+      if (bestIdx >= 0) {
+        const of = offers[bestIdx];
+        cards[bestIdx].click();
+        log(`多边兽：重构 ${of.key}（${of.boon}，${of.bane}，评分 ${Math.round(bestScore)}）`);
+      } else {
+        (m.querySelector('.actions button.btn.ghost') || m.querySelector('button.btn.ghost'))?.click();
+        log('多边兽：没有正收益交换，跳过');
+      }
+      return;
+    }
     // ===== 2026-12-05：裂隙弃牌卡（rc-modal，0.11.5 两段式的第二步）=====
     //   inspect() 弹出 rc-modal：普通缝=直接"Abrir la grieta"（rc-go 绿钮）；mythic 缝=多个 rc-opt 选项。
     //   这是脚本自己开的缝（wantRift 流程），必须立刻开（口 30 秒就过期）：
@@ -1356,53 +4005,36 @@
       return;
     }
     // ===== 喵喵商店（kind=meowth，build mxvoz5gb 源码实证）=====
-    //   showShop → .modal.shop-modal：.cards button.card 商品（.price.ok / .sold / .no）、.shop-all「Comprar todo」、
-    //   .shop-reroll「Renovar surtido」、.shop-exit；run 上方法（混淆名每版会变，用 shopApi 动态找）：
-    //   mxvoz5gb: $h618va(item) 买一件、$t59oki() 刷新货架、$1t3n2lq() 当前刷新价；
-    //   mxua1qy7 旧名: $10ygivh / $1ajgrm3 / $mw83g。
-    //   策略：autoMeowth 开时，金币 > meowthGold（默认 1 万）才去互动（objectWeight）。到店后：
-    //     金币 > meowthAllGold（默认 5 万）→ 触发「全部购买」+ 刷新循环：每轮买光当前货架买得起的物品，
-    //     不够刷新或买不到任何物品就停，最后离开商店（恢复对局）；
-    //     未达全部购买阈值 → 交给通用弹窗逻辑（只买第一个买得起的再离开）。
+    //   ===== 喵喵商店（kind=meowth，2026-12-21 智能购买升级，build mxx4lhb2 源码实证）=====
+    //   showShop → .modal.shop-modal：.cards button.card 商品（.price.ok / .sold / .no）、.shop-all、.shop-reroll、.shop-exit；
+    //   run.shop = {stage, stock:[{key,price,sold}], rerolls}；道具真实定义在游戏道具表（rarity/mods/max/name），
+    //   由 launcher「喵喵商店」hook 在 showShop 时传给 shopInfo()；run 上方法混淆名用 shopApi() 动态找。
+    //   源码机制：超过 2+floor(chestsBought/3) 的每次购买会按稀有度抬高后续商店价格（$5q3q4i），刷新价按
+    //   1.5^shopRerolls 递增（$zla06b），持有数上限由 $ci206r 检查 → 不能无脑全买/只买第一件。
+    //   策略：autoMeowth 开 + 金币 > meowthGold 才去互动；到店后：
+    //     评分 = 方案内 5000 优先 + itemScore（稀有度/属性 mods/特殊道具表）；低于 shopMinScore（默认 160）不买；
+    //     金币 > meowthAllGold（默认 5 万）→ 批量模式：每轮买「方案/评分达标且买得起」的道具（按评分降序），
+    //       买得起就刷新继续找，直到刷新不起或 300 轮保护，最后离开商店；
+    //     未达批量阈值 → 方案内道具全买 + 评分最高的非方案一件；都不值得直接离开（不刷新）。
     if (m.classList.contains('shop-modal')) {
       const api = shopApi(run);
-      const buyFn = api.buy, rerollFn = api.reroll, rerollCostFn = api.cost;
       if (state.shopEl !== m) {
         state.shopEl = m; state.shopAt = now; state.shopDone = null;
         state.shopOurs = !!(state.session && state.session.kind === 'meowth' && now - state.session.start < 5000);
-        const wantAll = state.shopOurs && cfg.useNpc && cfg.autoMeowth && (run?.gold || 0) > (cfg.meowthAllGold ?? 50000);
-        if (wantAll && !(buyFn && rerollFn && rerollCostFn)) log('喵喵商店：未找到购买/刷新方法（游戏可能更新了），本次不全部购买');
-        state.shopAll = wantAll &&
-          typeof buyFn === 'function' && typeof rerollFn === 'function' && typeof rerollCostFn === 'function';
+        state.shopStockSig = (run?.shop?.stock || []).map((x) => x?.key).join(',');
+        const canManage = state.shopOurs && cfg.useNpc && cfg.autoMeowth;
+        const bulk = (run?.gold || 0) > (cfg.meowthAllGold ?? 50000);
+        const hasBuy = typeof api.buy === 'function';
+        const hasReroll = typeof api.reroll === 'function' && typeof api.cost === 'function';
+        state.shopSmart = canManage && hasBuy;
+        if (canManage && !hasBuy) log('喵喵商店：未找到购买方法（游戏可能更新了），本次不自动购买');
+        else if (canManage && bulk && !hasReroll) log('喵喵商店：未找到刷新方法（游戏可能更新了），本次只买不刷新');
       }
       if (state.shopDone === m) return;
-      if (state.shopAll) {
-        if (now - state.shopAt < 500) return;                    // 等弹窗渲染稳定
-        state.shopAll = false;                                    // 这次商店只跑一轮循环
-        state.shopDone = m;
-        const startGold = run.gold || 0;
-        let bought = 0, rerolls = 0, guard = 0;
-        try {
-          while (guard++ < 300) {
-            let n = 0;
-            for (const it of run.shop?.stock || []) {            // 购买当前货架上所有买得起且拿得下的物品（全部购买）
-              if (!it || it.sold || (run.gold || 0) < (it.price || 0)) continue;
-              let ok = false;
-              try { ok = buyFn.call(run, it); } catch {}
-              if (ok) { n++; bought++; }
-            }
-            if (!n) break;                                        // 买不到任何物品（金币不够或已满）→ 停
-            let cost = Infinity;
-            try { cost = rerollCostFn.call(run); } catch {}
-            if (!((run.gold || 0) >= cost)) break;                // 金币不够刷新货架 → 停
-            let ok = false;
-            try { ok = !!rerollFn.call(run); } catch {}
-            if (!ok) break;
-            rerolls++;
-          }
-        } catch {}
-        log(`喵喵商店：全部购买 ${bought} 件、刷新 ${rerolls} 次，花 ${startGold - (run.gold || 0)} ₽（剩 ${Math.floor(run.gold || 0)} ₽）`);
-        m.querySelector('.shop-exit')?.click();                   // 离开商店，恢复对局
+      if (state.shopSmart) {
+        if (now - state.shopAt < 500) return;                    // 等弹窗渲染/库存稳定
+        state.shopSmart = false; state.shopDone = m;
+        runShopSmart(run, m, api);
         return;
       }
     }
@@ -1430,10 +4062,22 @@
       (nvHasCancel && nvZoneCards));
     const nvCardText = (c) => (c.textContent || '').replace(/\s+/g, ' ').trim();
     const isLeave = (c) => /继续赶路|繼續趕路|Seguir tu camino|Go on your way/i.test(nvCardText(c));
-    // ===== 维生素进化（nv 弹窗，build mxua1qy7 源码实证）=====
+    // ===== 维生素进化（nv 弹窗，build mxvoz5gb 源码实证）=====
     //   两种维生素都满级时 askVitEvo → dM 弹窗：标题「Evolución de vitaminas / Vitamin evolution / 维生素进化」，
     //   2 张 .nv-card：第 1 张「进化」(yes，获得合成效果)，第 2 张「Ahora no / 以后再说」(no，本局不再询问)，无取消按钮。
-    //   按开关 autoVitEvo：默认选第 1 张。
+    //   方案：进化纯增益（两种维生素照常生效 + 额外合成效果，无消耗/无代价）→ 永远选进化卡、不选「以后再说」；
+    //   按效果价值评分识别并选择（星雨 100 > 超力 92 > 精神回响 90 > 致命一击 86 > 活力 84 > 活体甲壳 80 > 顺风 76 >  Fortuna 70），
+    //   若将来同屏出现多张进化卡取最高分；拒绝卡评分 -1。
+    const VIT_EVO_PLAN = [
+      { key: 'starry', w: 100, re: /pulso de estrellas|星星脉冲|星雨|star pulse/i },
+      { key: 'force', w: 92, re: /golpes físicos.*aturd|物理攻击.*眩晕|physical.*stun/i },
+      { key: 'echo', w: 90, re: /golpes especiales.*repite|特殊攻击.*重复|special.*repeat/i },
+      { key: 'sharp', w: 86, re: /críticos.*esquirla|暴击.*碎片|critical.*shard|crit.*shard/i },
+      { key: 'vital', w: 84, re: /30\s*%.*20\s*%|低于 30%|below 30.*(?:heal|recuper|recover)|recuperas un 20/i },
+      { key: 'bulwark', w: 80, re: /escudo.*PS|护盾|shield.*max.*HP|shield.*5\s*%/i },
+      { key: 'gale', w: 76, re: /ráfaga|劲风|gust/i },
+      { key: 'fortune', w: 70, re: /élites.*Pokédólares|精英.*宝可币|elites.*money|élites.*dinero/i },
+    ];
     const nvIsVitEvo = nvCards.length > 0 && (
       /维生素进化|Evolución de vitaminas|Vitamin evolution/i.test(nvTitle) ||
       (nvCards.length === 2 && !nvHasCancel &&
@@ -1444,9 +4088,21 @@
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
       if (now - state.modalSeen < 700) return;
       if (state.vitEvoPicked === m) return;                                      // 已经点过，等它关
-      const pick = nvCards.find((c) => !c.classList.contains('off'));
+      const opts = nvCards.filter((c) => !c.classList.contains('off'));
+      if (!opts.length) return;
+      const isDecline = (c) => /以后再说|Ahora no|No volverá a preguntarse|本局内不会再询问|won't be asked again/i.test(nvCardText(c));
+      const evoInfo = new Map(opts.map((c) => {
+        const txt = nvCardText(c);
+        const hit = !isDecline(c) ? VIT_EVO_PLAN.find((p) => p.re.test(txt)) : null;
+        return [c, { decline: isDecline(c), hit, w: isDecline(c) ? -1 : (hit?.w ?? 50) }];
+      }));
+      const pick = opts[pickBest(opts, (c) => evoInfo.get(c).w)];
       state.vitEvoPicked = m;
-      if (pick) { pick.click(); log('维生素进化：自动选第 1 个（进化）'); }
+      if (pick) {
+        const meta = evoInfo.get(pick), name = (pick.querySelector('h3')?.textContent || '').trim() || '进化';
+        pick.click();
+        log(`维生素进化：接受「${name}」${meta.hit ? `（${meta.hit.key}，评分 ${meta.w}）` : ''}`);
+      }
       return;
     }
     // ===== 神秘商人（nv 遭遇 scene=rocket，build mxua1qy7 源码实证）=====
@@ -1546,10 +4202,16 @@
       const picked = nvStyle ? state.stylePicked : nvTera ? state.teraPicked : nvVariant ? state.variantPicked : state.routePicked;
       if (picked === m) return;                                                // 已经点过，等它关
       if (nvStyle) state.stylePicked = m; else if (nvTera) state.teraPicked = m; else if (nvVariant) state.variantPicked = m; else state.routePicked = m;
-      const pickCard = nvRoute ? nvCards.find((c) => !c.classList.contains('off')) : nvCards[0]; // 路线之径跳过不可选项
+      let pickCard, pickLog = '';
+      if (nvStyle) {                              // 招式风格：按有效输出方案选敏捷/强力
+        const st = pickMoveStyle(run, nvCards, nvTitle);
+        pickCard = st.card;
+        pickLog = `招式风格：选${st.key === 'strong' ? '强力风格' : '敏捷风格'}（${st.why}）`;
+      } else if (nvRoute) pickCard = nvCards.find((c) => !c.classList.contains('off')); // 路线之径跳过不可选项
+      else pickCard = nvCards[0];
       if (!pickCard) return;
       pickCard.click();
-      log(nvStyle ? '招式风格：自动选第一个（敏捷风格）' : nvTera ? '太晶水晶：自动选第一个属性' : nvVariant ? '招式变体：自动选第一个变体' : '路线之径：自动选第 1 个');
+      log(pickLog || (nvTera ? '太晶水晶：自动选第一个属性' : nvVariant ? '招式变体：自动选第一个变体' : '路线之径：自动选第 1 个'));
       return;
     }
     // ===== 裂隙遗物选择（g_ / Reliquias de la grieta / Botín del jefe）=====
@@ -1640,9 +4302,8 @@
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
-      const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // 所有“已经可以融合”的组合
-      const isMissingNo = () => /missings*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // 融合结果是 MissingNo. → 不要
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
+      const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // 所有“已经可以融合”的组合
       if (!rows.length) {
         // 全满级但融合机没有任何可融合组合（例如被排掉的强化/天气招式、只剩已融合/已合并招式等）：
         // 记下这套招式指纹，本赛季这套招式不再反复来 Bill（招式变化/升级后指纹变了才会再试）。
@@ -1650,30 +4311,75 @@
         close('融合机：当前招式没有可融合组合，不再尝试');
         return;
       }
-      const tryRow = (k) => {                    // 一个一个试：选中组合 → 切「融合」页签 → 看结果是不是 MissingNo. → 不是就融合
+      // ===== 融合选择方案（build mxvoz5gb 源码实证）=====
+      //   TM() 详情面板 .bm-nums 由 ud=L_ 生成：第 1 项「伤害」（含 ×命中数 count）、第 2 项「冷却」、第 3 项范围/射程，
+      //   数值按融合后的 base def + 两个母招式的合并 mods（dmg/cd/area…相加）实时算好；第 1 个 .bm-tab 是「融合」页签，
+      //   已拥有（dup）或不可融合时该页签 disabled；glitch 结果在详情里是 MissingNo.。
+      //   计划优先：TM() 里计划内融合（plan.links 里的招式对 → a={why:'plan',link:true}；或 plan.fus 含结果 key →
+      //   Vu/oc 返回 {why:'plan'}）会在 .bm-res 里渲染 .bp-badge（「Unión de tu plan / En tu plan」）。
+      //   选择顺序：有方案标记的优先；同类里看 .bm-nums 计算的 每秒伤害 = 伤害×命中数 / 冷却 最高；
+      //   跳过 MissingNo / 已拥有（融合页签 disabled）。
+      const selectRow = (idx) => {
+        const el = m.querySelector(`.bm-row[data-i="${idx}"]`);
+        if (!el) return false;
+        if (!el.classList.contains('sel')) el.click();
+        return true;
+      };
+      const fuseTab = () => m.querySelector('.bm-tabs .bm-tab'); // 页签顺序固定：第 1 个「融合」，第 2 个「Unir/合并」
+      const probeRow = (idx) => {
+        const row = m.querySelector(`.bm-row[data-i="${idx}"]`);
+        if (!selectRow(idx)) return null;
+        const plan = !!row?.querySelector('.bm-res .bp-badge');     // 方案内的融合（计划配对 / 计划结果）
+        const tab = fuseTab();
+        if (!tab || tab.disabled) return null;                      // 只能合并/已拥有这个融合
+        if (!tab.classList.contains('on')) tab.click();             // 切到「融合」页签
+        const detail = m.querySelector('.bm-detail');
+        if (!detail) return null;
+        const txt = detail.textContent || '';
+        if (/missings*no/i.test(txt)) return null;                  // 结果是 MissingNo. → 不要
+        const title = (detail.querySelector('.bm-card.fuse h3')?.textContent || '').trim();
+        const kind = (detail.querySelector('.bm-card.fuse .bm-kind')?.textContent || '').trim();
+        const spans = [...detail.querySelectorAll('.bm-nums span')];
+        const num = (el) => { const mt = (el?.textContent || '').replace(/,/g, '.').match(/(\d+(?:\.\d+)?)/); return mt ? +mt[1] : 0; };
+        let dmg = num(spans[0]), cnt = 1, cd = num(spans[1]);
+        const mc = (spans[0]?.textContent || '').match(/[×x]\s*(\d+)/i);
+        if (mc) cnt = Math.max(1, +mc[1]);
+        const score = dmg > 0 && cd > 0 ? dmg * cnt / Math.max(0.2, cd) : -1;
+        return { idx, title, kind, plan, dmg: dmg * cnt, cd, score };
+      };
+      const attempts = [];
+      for (const r of rows) {
+        const idx = r.dataset.i;
+        if (idx == null) continue;
+        const info = probeRow(idx);
+        if (info) attempts.push(info);
+      }
+      if (!attempts.length) {
+        state.billSkipSig = state.run ? moveSig(state.run) : null;
+        close('融合机：没有可用的新融合（MissingNo./已拥有），不再尝试');
+        return;
+      }
+      const best = attempts.reduce((a, b) => {
+        if (b.plan !== a.plan) return b.plan ? b : a;               // 计划中的融合招式最优先
+        return b.score > a.score || (b.score === a.score && b.dmg > a.dmg) ? b : a;
+      });
+      const commit = () => {
         if (!m.isConnected) return;
-        if (k >= rows.length) {
-          state.billSkipSig = state.run ? moveSig(state.run) : null;
-          close('融合机：没有可用的新融合（MissingNo./已拥有），不再尝试');
-          return;
-        }
-        rows[k].click();
+        if (!selectRow(best.idx)) return;
+        if (!probeRow(best.idx)) return;                            // 再次确认仍可融合
         setTimeout(() => {
           if (!m.isConnected) return;
-          const tabs = [...m.querySelectorAll('.bm-tab')];
-          const fuseTab = tabs.find((b) => /Fusionar|Fuse|融合/i.test(b.textContent || '')) || tabs[0];
-          if (!fuseTab || fuseTab.disabled) { tryRow(k + 1); return; }  // 只能合并/已拥有这个融合 → 不点合并，试下一组
-          fuseTab.click();                        // 明确切到「融合」页签（不是“合并/Unir”）
-          setTimeout(() => {
-            if (!m.isConnected) return;
-            if (isMissingNo()) { tryRow(k + 1); return; }
-            const go = m.querySelector('.bm-go');
-            if (go && !go.disabled) { go.click(); log('融合招式'); }
-            else tryRow(k + 1);
-          }, 400);
+          const go = m.querySelector('.bm-go');
+          if (go && !go.disabled) {
+            go.click();
+            log(`融合招式：选「${best.title || best.kind || best.idx}」${best.plan ? '·方案优先' : ''}${best.score >= 0 ? `（每秒伤害 ${best.score.toFixed(1)}）` : ''}`);
+          } else {
+            state.billSkipSig = state.run ? moveSig(state.run) : null;
+            close('融合机：融合按钮不可用，不再尝试');
+          }
         }, 400);
       };
-      tryRow(0);
+      commit();
       return;
     }
     const ses = state.session;                   // 最近一次脚本互动
@@ -1735,13 +4441,23 @@
           else if (otIdx === 0) sanctPick = 1;
         }
       }
-      const card = isShop ? ok?.closest('button.card')
+      let shopCard = null;
+      if (isShop) {                                // API 不可用/兜底：也按评分选最优的买得起卡片
+        const cands = shopEvaluate(run, m)
+          .filter((c) => c.card && visible(c.card) && c.canTake && c.card.querySelector('.price.ok'))
+          .sort((a, b) => (b.plan - a.plan) || (b.score - a.score) || (a.price - b.price));
+        shopCard = cands[0]?.card || ok?.closest('button.card');
+      }
+      const card = isShop ? shopCard
         : fossil ? cards[1]
         : isSanctuaryChoice ? pathCards[sanctPick]
         : cards[0];
       if (card) {
         card.click();
-        log(isShop ? '商店买一样' : fossil ? '化石选第二个' : isSanctuaryChoice ? `圣地选择：选第${sanctPick + 1}张（避开加时赛）` : '弹窗选第一个');
+        if (isShop) {
+          const nm = (card.querySelector('h3')?.textContent || '').trim();
+          log('商店买' + (nm ? `「${nm}」` : '一样'));
+        } else log(fossil ? '化石选第二个' : isSanctuaryChoice ? `圣地选择：选第${sanctPick + 1}张（避开加时赛）` : '弹窗选第一个');
       }
       return;
     }
@@ -1844,78 +4560,134 @@
     ['移动', [['autoMove', '自动走位 + 收集'], ['autoDodge', '被包围时滑铲'], ['autoJump', '自动跳跃（防卡墙）', 'F6']]],
     ['优先收集', [['getMeta', '局外资源（Bonk、线索）'], ['getMons', '捕捉虚弱的精灵'], ['autoReleaseAlly', '队伍已满时：自动放生新头目 / 自动关满员换人弹窗（不扔友友球）'], ['freeCage', '解救笼中精灵（花钱）'],
       ['openFree', '免费精灵球'], ['getLoot', '金币 / 道具 / 经验'], ['openPaid', '付费精灵球（钱够时）']]],
-    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['autoTablet', '未知图腾石板：主动拾取（4 块开密室）'], ['autoPorygon', '多边兽：主动交互（交换道具）'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
+    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['autoTablet', '未知图腾石板：主动拾取（4 块开密室）'], ['autoPorygon', '多边兽：主动交互并自动选最优属性交换（净收益>0）'], ['autoHypno', '引梦貘人：自动领免费课程并选最优招式（≤8% 弱招换课；不花钱）'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
       ['useNpc', '商店/老虎机/百变怪/道场等（道场 >100 级选最高带+拾取范围）'], ['autoMeowth', '喵喵商店自动购物（超阈值才去；超全买阈值全部购买+刷新）'], ['rifts', '裂隙自动化（开缝 / 按 E 查看 / 弃牌卡开场 / 提前叫波次）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
     ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['autoOrb', '战斗宝珠自动使用（沉眠/石化/爆裂/治愈）'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
     ['保命', [['flee', '残血时逃跑 + 找回血']]],
-    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：默认选第 1 个（进化）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoDelibird', '信使鸟的快递：主动前往并打开礼物（宝珠/金币）'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
-    ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
+    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：自动接受最高评分进化（不选以后再说）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoDelibird', '信使鸟的快递：主动前往并打开礼物（宝珠/金币）'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
+    ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['expRepair', '大探险：回城后自动修理装备（默认只修已穿戴 4 槽，福币不足则跳过）'], ['expRefuge', '大探险：工坊·避难所设施自动升级（仓库/工作台/果园/电台）'], ['expExpand', '大探险：PC 格子满时自动扩容（+10 格，福币不足/达上限则跳过）'], ['expEquip', '大探险：基地自动穿戴装备（PC 按词条战力/价值选最优填充 4 槽位，保留锁定）'], ['expSell', '大探险：基地 PC 自动售卖可出售战利品（保留材料/锁定/闪光/史诗+）'], ['expSellMats', '大探险：自动售卖时连材料一起卖'], ['expOverflowSell', '大探险：PC 满且无法扩容时自动出售低价值史诗/传说装备腾格子'], ['expOverflowPack', '大探险：PC 溢出物品自动移入背包/安全口袋（清空后才能开局）'], ['expQuickPick', '大探险：附近道具快速拾取（背包满时按价值替换低价值装备）'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
   ];
-  const KIND_CN = { candy: '神奇糖果', chestkey: '宝箱钥匙', coin: '金币', xp: '经验', heal: '回血', magnet: '磁铁', bomb: '炸弹', repel: '喷雾',
-    bonk: 'Bonk', freechest: '超级球', chest: '精灵球', cage: '笼中精灵', berry: '浆果', rock: '岩石', snorlax: '卡比兽', altar: '祭坛',
-    challenge: '挑战祭坛', boss: '召唤首领', shrine: '召唤首领', portal: '传送门', cursed: '诅咒祭坛', cursedchest: '诅咒球', greed: '耿鬼祭坛', rhydon: '钻角犀兽',
-    meowth: '喵喵商店', slots: '老虎机', ditto: '百变怪', hypno: '催眠貘', porygon: '多边兽', dojo: '道场', nest: '巢穴', bill: 'Bill', fossil: '化石', nv: '遭遇事件' };
-  const cn = (k) => KIND_CN[k] || (k?.startsWith('tm-') ? '招式学习器' : k);
-
   function panel() {
     if (document.getElementById('pb-bot')) return;
     const el = document.createElement('div');
     el.id = 'pb-bot';
-    // 样式：深色半透明卡片，分区标题，开关做成小拨杆；.on 绿 = 运行，.off 红 = 暂停
+    // 样式：深色毛玻璃卡片 + 渐变头部 + 卡片式统计；.on 绿 = 运行，.off 红 = 暂停
     el.innerHTML = `
       <style>
-        #pb-bot{position:fixed;top:12px;right:12px;z-index:2147483647;width:260px;max-height:calc(100vh - 24px);overflow:auto;
-          background:rgba(18,20,28,.92);color:#e8eaf2;font:12.5px/1.45 system-ui,"Microsoft YaHei",sans-serif;border-radius:10px;
-          box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08);user-select:none}
-        #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;background:rgba(255,255,255,.04);border-radius:10px 10px 0 0}
-        #pb-bot .hd b{flex:1;font-size:13px}
-        #pb-bot .hd button{background:none;border:0;color:#aab;font-size:15px;cursor:pointer;padding:0 4px}
-        #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
-        #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
-        #pb-bot .tg{margin:2px 10px 4px;font-size:11.5px;color:#9aa1b8;text-align:center;min-height:16px}
-        #pb-bot .sec{padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.06)}
-        #pb-bot .sec h4{margin:4px 0 2px;font-size:11px;letter-spacing:.08em;color:#8f96b0;font-weight:600}
-        #pb-bot .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;cursor:pointer}
-        #pb-bot .row kbd{font:10px monospace;color:#8f96b0;border:1px solid #444a5e;border-radius:3px;padding:0 3px;margin-left:4px}
-        #pb-bot .sw{position:relative;width:30px;height:16px;border-radius:8px;background:#3a3f52;flex:none;transition:background .15s}
-        #pb-bot .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#cfd3e0;transition:left .15s}
-        #pb-bot .sw.y{background:#2f9e5a}#pb-bot .sw.y::after{left:16px;background:#fff}
-        #pb-bot select,#pb-bot input[type=number]{background:#262a39;color:#e8eaf2;border:1px solid #444a5e;border-radius:4px;padding:1px 4px;font:inherit}
-        #pb-bot input[type=number]{width:52px}
-        #pb-bot .stats{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px}
-        #pb-bot .stats span{color:#8f96b0}#pb-bot .stats b{float:right;color:#fff;font-weight:600}
-        #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
+        #pb-bot{position:fixed;top:12px;right:12px;z-index:2147483647;width:368px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;
+          background:linear-gradient(180deg,rgba(23,27,39,.97),rgba(13,15,23,.97));color:#e8eaf2;
+          font:13px/1.5 system-ui,"Microsoft YaHei",sans-serif;border-radius:14px;
+          box-shadow:0 14px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);
+          border:1px solid rgba(255,255,255,.1);user-select:none;backdrop-filter:blur(8px)}
+        #pb-bot::-webkit-scrollbar{width:6px;height:6px}
+        #pb-bot::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:3px}
+        #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:10px 12px 10px 14px;cursor:move;position:sticky;top:0;z-index:2;
+          background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.03));border-bottom:1px solid rgba(255,255,255,.08);
+          border-radius:14px 14px 0 0;backdrop-filter:blur(8px)}
+        #pb-bot .hd b{flex:1;font-size:14px;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
+        #pb-bot .hd b::before{content:"";width:8px;height:8px;border-radius:50%;background:#3ad17a;box-shadow:0 0 9px rgba(58,209,122,.75)}
+        #pb-bot .hd button{width:24px;height:24px;display:grid;place-items:center;background:rgba(255,255,255,.06);
+          border:1px solid rgba(255,255,255,.1);border-radius:7px;color:#aab2c8;font-size:15px;line-height:1;cursor:pointer;padding:0;transition:.15s}
+        #pb-bot .hd button:hover{background:rgba(255,255,255,.15);color:#fff}
+        #pb-bot .st{margin:12px 12px 4px;padding:7px 12px;border-radius:9px;font-weight:700;font-size:12px;text-align:center;
+          display:flex;align-items:center;justify-content:center;gap:6px}
+        #pb-bot .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.9}
+        #pb-bot .st.on{background:linear-gradient(180deg,rgba(47,158,90,.28),rgba(29,94,54,.38));color:#a8f0c2;border:1px solid rgba(74,222,128,.28)}
+        #pb-bot .st.off{background:linear-gradient(180deg,rgba(140,42,42,.32),rgba(107,37,37,.4));color:#ffc9c9;border:1px solid rgba(248,113,113,.25)}
+        #pb-bot .tg{margin:2px 14px 4px;font-size:11.5px;color:#8fa4c8;text-align:center;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .body{padding:4px 10px 10px}
+        #pb-bot .sec{padding:8px 4px 10px;border-top:1px solid rgba(255,255,255,.07);margin-top:4px}
+        #pb-bot .sec h4{margin:4px 4px 6px;font-size:10px;letter-spacing:.12em;color:#7f89a6;font-weight:700}
+        #pb-bot .tb{display:flex;justify-content:flex-end;gap:5px;padding:2px 2px 5px}
+        #pb-bot .mini{background:rgba(255,255,255,.06);color:#9aa6c2;border:1px solid rgba(255,255,255,.1);border-radius:6px;
+          font:11px system-ui,"Microsoft YaHei",sans-serif;padding:3px 9px;cursor:pointer;transition:.15s}
+        #pb-bot .mini:hover{background:rgba(255,255,255,.14);color:#fff}
+        #pb-bot .grp{border-top:1px solid rgba(255,255,255,.06)}
+        #pb-bot .grp:first-of-type{border-top:0}
+        #pb-bot .grp>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:7px;padding:8px 6px;border-radius:8px;
+          font-size:11px;letter-spacing:.1em;color:#7f89a6;font-weight:700;transition:background .12s}
+        #pb-bot .grp>summary::-webkit-details-marker{display:none}
+        #pb-bot .grp>summary::before{content:"▸";font-size:11px;color:#6d7894;transition:transform .15s;width:10px}
+        #pb-bot .grp[open]>summary::before{transform:rotate(90deg)}
+        #pb-bot .grp>summary:hover{background:rgba(255,255,255,.055)}
+        #pb-bot .grp>summary .cnt{margin-left:auto;font-style:normal;font-weight:600;font-size:10.5px;letter-spacing:0;color:#65718f;
+          background:rgba(255,255,255,.06);border-radius:9px;padding:1px 8px}
+        #pb-bot .grp>summary .cnt.any{color:#8fe0ae;background:rgba(47,158,90,.18)}
+        #pb-bot .grp>.sec{padding:0 4px 8px;border-top:0;margin-top:0}
+        #pb-bot .row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 6px;border-radius:8px;cursor:pointer;transition:background .12s}
+        #pb-bot .row:hover{background:rgba(255,255,255,.055)}
+        #pb-bot .row span{flex:1;line-height:1.4;font-size:12.2px}
+        #pb-bot .row kbd{font:600 10px ui-monospace,Consolas,monospace;color:#8fa0c0;background:rgba(255,255,255,.06);
+          border:1px solid rgba(255,255,255,.14);border-radius:4px;padding:1px 5px;margin-left:5px}
+        #pb-bot .sw{position:relative;width:34px;height:19px;border-radius:10px;background:#343a4d;flex:none;transition:background .18s;border:1px solid rgba(0,0,0,.25)}
+        #pb-bot .sw::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#c8cede;
+          transition:left .18s,background .18s;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+        #pb-bot .sw.y{background:linear-gradient(180deg,#36b86a,#248b4f)}
+        #pb-bot .sw.y::after{left:17px;background:#fff}
+        #pb-bot select,#pb-bot input[type=number]{background:rgba(255,255,255,.06);color:#e8eaf2;border:1px solid rgba(255,255,255,.14);
+          border-radius:6px;padding:3px 7px;font:inherit;font-size:12px;outline:none;transition:.15s}
+        #pb-bot select:focus,#pb-bot input[type=number]:focus{border-color:rgba(90,170,255,.65);box-shadow:0 0 0 2px rgba(90,170,255,.18)}
+        #pb-bot input[type=number]{width:56px;text-align:right}
+        #pb-bot select{max-width:150px}
+        #pb-bot .adv{margin-top:2px}
+        #pb-bot .adv>summary{list-style:none;cursor:pointer;padding:7px 6px;border-radius:8px;font-size:11px;letter-spacing:.12em;
+          color:#7f89a6;font-weight:700;display:flex;align-items:center;justify-content:space-between;transition:background .12s}
+        #pb-bot .adv>summary::-webkit-details-marker{display:none}
+        #pb-bot .adv>summary::after{content:"▸";font-size:11px;color:#6d7894;transition:transform .15s}
+        #pb-bot .adv[open]>summary::after{transform:rotate(90deg)}
+        #pb-bot .adv>summary:hover{background:rgba(255,255,255,.05)}
+        #pb-bot .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+        #pb-bot .stats>div{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06);border-radius:8px;padding:5px 8px;
+          display:flex;flex-direction:column;gap:1px;min-width:0}
+        #pb-bot .stats span{color:#7f89a6;font-size:10px}
+        #pb-bot .stats b{color:#f2f4fb;font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .log{font:11.5px/1.6 ui-monospace,Consolas,"Microsoft YaHei",monospace;color:#9aa6c2;white-space:pre-line;min-height:14px;
+          background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.05);border-radius:8px;padding:7px 9px;max-height:130px;overflow:auto}
+        #pb-bot .foot{color:#6f7b99;font-size:11px;text-align:center;line-height:1.6;padding:10px 4px 2px}
         #pb-bot.min .body{display:none}
+        @media (max-width:420px){#pb-bot{width:calc(100vw - 24px)}#pb-bot .stats{grid-template-columns:1fr 1fr}}
       </style>
-      <div class="hd"><b>PokéBonk 辅助</b><button id="pb-hide" title="隐藏主面板（F4 显示/隐藏）">×</button><button id="pb-min" title="折叠 (F7)">–</button></div>
+      <div class="hd"><b>PokéBonk 辅助</b><button id="pb-min" title="折叠 (F7)">–</button><button id="pb-hide" title="隐藏主面板（F4 显示/隐藏）">×</button></div>
       <div class="st off" id="pb-st">等待对局开始…</div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
-        <div id="pb-toggles"></div>
-        <div class="sec"><h4>策略</h4>
-          <label class="row">终极技：10 米内至少几只怪 <input type="number" id="pb-ult" min="1" max="60"></label>
-          <label class="row">清怪：15 米内至少几只 <input type="number" id="pb-clr" min="5" max="200"></label>
-          <label class="row">互动点倍率（1-5）<input type="number" id="pb-iab" min="1" max="5"></label>
-          <label class="row">打怪优先级（0-10）<input type="number" id="pb-fw" min="0" max="10"></label>
-          <label class="row">经验球优先级（0-10）<input type="number" id="pb-xpw" min="0" max="10"></label>
-          <label class="row">血量低于 % 开始逃跑 <input type="number" id="pb-flee" min="5" max="90"></label>
-          <label class="row">重抽留几次不用 <input type="number" id="pb-kr" min="0" max="20"></label>
-          <label class="row">放逐留几次不用 <input type="number" id="pb-kb" min="0" max="20"></label>
-          <label class="row">挑战封印选几个（0-3） <input type="number" id="pb-sealn" min="0" max="3"></label>
-          <label class="row">看门狗：卡住几分钟重开 <input type="number" id="pb-wd" min="1" max="30"></label>
-          <label class="row">跳跃方式 <select id="pb-jump">
-            <option value="always">一直跳</option><option value="stuck">只在卡住时跳</option></select></label>
-          <label class="row">升级卡优先 <select id="pb-pref">
-            <option value="farm">刷奖励（稀有+经验/金钱）</option><option value="rarity">只看稀有度</option>
-            <option value="moves">招式优先</option><option value="stats">属性优先</option></select></label>
-          <label class="row">下一局前等待（秒）<input type="number" id="pb-delay" min="0" max="60"></label>
-          <label class="row">最多刷几局（0=不限）<input type="number" id="pb-max" min="0" max="999"></label>
-          <label class="row">喵喵互动金币阈值 <input type="number" id="pb-mgold" min="0" max="99999999" step="1000"></label>
-          <label class="row">喵喵全部购买阈值 <input type="number" id="pb-mall" min="0" max="99999999" step="1000"></label>
-        </div>
         <div class="sec"><h4>统计</h4><div class="stats" id="pb-stats"></div></div>
+        <div id="pb-toggles"></div>
+        <details class="adv">
+          <summary>策略参数</summary>
+          <div class="sec">
+            <label class="row">终极技：10 米内至少几只怪 <input type="number" id="pb-ult" min="1" max="60"></label>
+            <label class="row">清怪：15 米内至少几只 <input type="number" id="pb-clr" min="5" max="200"></label>
+            <label class="row">互动点倍率（1-5）<input type="number" id="pb-iab" min="1" max="5"></label>
+            <label class="row">打怪优先级（0-10）<input type="number" id="pb-fw" min="0" max="10"></label>
+            <label class="row">经验球优先级（0-10）<input type="number" id="pb-xpw" min="0" max="10"></label>
+            <label class="row">血量低于 % 开始逃跑 <input type="number" id="pb-flee" min="5" max="90"></label>
+            <label class="row">重抽留几次不用 <input type="number" id="pb-kr" min="0" max="20"></label>
+            <label class="row">放逐留几次不用 <input type="number" id="pb-kb" min="0" max="20"></label>
+            <label class="row">挑战封印选几个（0-3） <input type="number" id="pb-sealn" min="0" max="3"></label>
+            <label class="row">看门狗：卡住几分钟重开 <input type="number" id="pb-wd" min="1" max="30"></label>
+            <label class="row">跳跃方式 <select id="pb-jump">
+              <option value="always">一直跳</option><option value="stuck">只在卡住时跳</option></select></label>
+            <label class="row">大探险撤离策略 <select id="pb-expx">
+              <option value="fast">最快撤离（第一班）</option><option value="smart">智能撤离（满包/高价值/红夜前）</option><option value="safe">红夜前最后一班（约 690s）</option></select></label>
+            <label class="row">大探险修理范围 <select id="pb-exrepair">
+              <option value="equipped">只修已穿戴 4 个装备槽</option><option value="all">全部磨损装备（工坊）</option></select></label>
+            <label class="row">大探险下一局模式 <select id="pb-exmode">
+              <option value="auto">沿用上一局</option><option value="normal">普通山谷</option><option value="scav">采集者（不可用回退普通）</option></select></label>
+            <label class="row">大探险下一局地图 <select id="pb-exmap">
+              <option value="current">保持当前选择</option><option value="wilds">野性山谷</option><option value="safari">狩猎地带</option></select></label>
+            <label class="row">升级卡优先 <select id="pb-pref">
+              <option value="farm">刷奖励（稀有+经验/金钱）</option><option value="rarity">只看稀有度</option>
+              <option value="moves">招式优先</option><option value="stats">属性优先</option></select></label>
+            <label class="row">下一局前等待（秒）<input type="number" id="pb-delay" min="0" max="60"></label>
+            <label class="row">最多刷几局（0=不限）<input type="number" id="pb-max" min="0" max="999"></label>
+            <label class="row">喵喵互动金币阈值 <input type="number" id="pb-mgold" min="0" max="99999999" step="1000"></label>
+            <label class="row">喵喵批量购买阈值 <input type="number" id="pb-mall" min="0" max="99999999" step="1000"></label>
+            <label class="row">喵喵只买评分≥（0=不限） <input type="number" id="pb-smin" min="0" max="9999"></label>
+          </div>
+        </details>
         <div class="sec"><h4>记录</h4><div class="log" id="pb-log"></div></div>
-        <div class="sec" style="color:#8f96b0;font-size:11px">WASD/方向键随时手动接管 · 排名局/合作/对战自动暂停 · F4 隐藏/显示主面板</div>
+        <div class="foot">WASD / 方向键随时手动接管<br>排名局 / 合作 / 对战自动暂停 · F4 隐藏或显示主面板</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
@@ -1948,10 +4720,17 @@
           font:600 10.5px system-ui,"Microsoft YaHei",sans-serif;padding:1px 6px;cursor:pointer;line-height:1.4}
         #pb-logwin .lwlock:hover{background:rgba(255,255,255,.22)}
         #pb-logwin .lwlock.on{background:rgba(255,180,60,.28);border-color:rgba(255,190,80,.65);color:#ffe1a6}
+        #pb-logwin .lwtabs{display:flex;align-items:center;gap:2px}
+        #pb-logwin .lwtab{background:transparent;color:#9aa6c2;border:1px solid transparent;border-radius:4px;
+          font:600 10.5px system-ui,"Microsoft YaHei",sans-serif;padding:1px 6px;cursor:pointer;line-height:1.4}
+        #pb-logwin .lwtab:hover{background:rgba(255,255,255,.12);color:#e8eaf2}
+        #pb-logwin .lwtab.on{background:rgba(90,170,255,.24);border-color:rgba(120,190,255,.55);color:#d6e9ff}
         #pb-logwin.locked{background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none;pointer-events:none}
         #pb-logwin.locked .lwlock{pointer-events:auto}
         #pb-logwin.locked .lwh{background:transparent;cursor:default}
         #pb-logwin.locked .lwh small{display:none}
+        #pb-logwin.locked .lwtab{background:transparent;border-color:transparent;color:#9aa6c2;pointer-events:auto;opacity:.75}
+        #pb-logwin.locked .lwtab.on{color:#dfe3ee;opacity:1}
         #pb-logwin.locked .rs{display:none}
         #pb-logwin.locked .logbody{text-shadow:0 1px 2px rgba(0,0,0,.9),0 0 3px rgba(0,0,0,.7);scrollbar-width:none}
         #pb-logwin.locked .logbody::-webkit-scrollbar{width:0;height:0;display:none}
@@ -1961,19 +4740,35 @@
         #pb-logwin .rs{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;touch-action:none;
           background:linear-gradient(135deg,transparent 0 55%,rgba(255,255,255,.35) 55% 62%,transparent 62% 70%,rgba(255,255,255,.35) 70% 77%,transparent 77%)}
       </style>
-      <div class="lwh" title="拖动标题栏移动；拖右下角调整大小"><span class="lwtools"><button class="lwlock" type="button" title="锁定：禁止拖动/缩放并把背景变为完全透明">锁定</button><span>游戏日志</span></span><small>可拖动/缩放</small></div>
+      <div class="lwh" title="拖动标题栏移动；拖右下角调整大小"><span class="lwtools"><button class="lwlock" type="button" title="锁定：禁止拖动/缩放并把背景变为完全透明">锁定</button><span class="lwtabs"><button class="lwtab" type="button" data-tab="main" title="显示原来的游戏日志">游戏日志</button><button class="lwtab" type="button" data-tab="nav" title="显示寻路 / 卡墙绕路日志">寻路日志</button></span></span><small>可拖动/缩放</small></div>
       <div class="logbody" id="pb-logwin-body"></div>
       <div class="rs" title="拖动调整大小"></div>`;
     document.documentElement.appendChild(logWin);
     logBody = logWin.querySelector('#pb-logwin-body');
     const logLockBtn = logWin.querySelector('.lwlock');
-    logLockBtn.onclick = () => { cfg.logLocked = !cfg.logLocked; save(); sync(); }; // 锁定/解锁：禁止拖动缩放 + 背景完全透明
+    logLockBtn.onclick = () => { cfg.logLocked = !cfg.logLocked; save(); sync(); if (cfg.logLocked && logBody) logBody.scrollTop = 0; }; // 锁定/解锁：禁止拖动缩放 + 背景完全透明
+    const logTabs = [...logWin.querySelectorAll('.lwtab')];
+    const tabOn = (t) => (t === 'nav' ? 'nav' : 'main');
+    const renderLog = () => {
+      if (!logBody) return;
+      const tab = tabOn(cfg.logTab);
+      const txt = (tab === 'nav' ? state.navLog : state.log).join('\n') || (tab === 'nav' ? '（暂无寻路记录）' : '（暂无记录）');
+      if (logBody.textContent !== txt) {
+        logBody.textContent = txt;
+        if (cfg.logLocked) logBody.scrollTop = 0;  // 锁定模式：新日志始终显示在最顶端
+      }
+      if (cfg.logLocked && logBody.scrollTop !== 0) logBody.scrollTop = 0;
+    };
+    for (const b of logTabs) b.onclick = (e) => {
+      e.stopPropagation();
+      cfg.logTab = tabOn(b.dataset.tab); save(); sync(); renderLog(); // 切换页签并立即刷新
+    };
     placeLog();
     addEventListener('resize', placeLog);
     { // 拖动标题栏移动日志面板，位置会记住；锁定时禁止拖动
       const lh = logWin.querySelector('.lwh');
       lh.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.target.closest('.lwlock') || cfg.logLocked) return;
+        if (e.button !== 0 || e.target.closest('button') || cfg.logLocked) return;
         const r = logWin.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
         try { lh.setPointerCapture(e.pointerId); } catch {}
         let done = false;
@@ -2028,10 +4823,27 @@
     for (const ev of ['mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup', 'pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'wheel', 'contextmenu'])
       logWin.addEventListener(ev, (e) => e.stopPropagation());
 
-    const sws = {};                              // 设置名 → 拨杆元素
-    for (const [title, items] of TOGGLES) {      // 生成各分区的开关
+    const sws = {}, groups = [];                 // 设置名 → 拨杆元素；可折叠分组列表
+    const advEl = el.querySelector('details.adv');
+    if (advEl) advEl.addEventListener('toggle', () => { cfg.advOpen = advEl.open; save(); });
+    { // 开关分组工具条：展开 / 收起全部
+      const tb = document.createElement('div'); tb.className = 'tb';
+      tb.innerHTML = `<button class="mini" data-a="open">展开全部</button><button class="mini" data-a="close">收起全部</button>`;
+      const setAll = (open) => {
+        cfg.sectionOpen = {};
+        for (const g of groups) { g.el.open = open; cfg.sectionOpen[g.title] = open; }
+        save();
+      };
+      tb.querySelector('[data-a="open"]').onclick = () => setAll(true);
+      tb.querySelector('[data-a="close"]').onclick = () => setAll(false);
+      $('pb-toggles').appendChild(tb);
+    }
+    for (const [title, items] of TOGGLES) {      // 生成各分区的开关（可折叠 details 分组）
+      const grp = document.createElement('details'); grp.className = 'grp';
+      const sum = document.createElement('summary');
+      sum.innerHTML = `<span>${title}</span><em class="cnt"></em>`;
+      grp.appendChild(sum);
       const sec = document.createElement('div'); sec.className = 'sec';
-      sec.innerHTML = `<h4>${title}</h4>`;
       for (const [key, label, hot] of items) {
         const row = document.createElement('div'); row.className = 'row';
         row.innerHTML = `<span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i>`;
@@ -2039,9 +4851,24 @@
         sws[key] = row.querySelector('.sw');
         sec.appendChild(row);
       }
-      $('pb-toggles').appendChild(sec);
+      grp.appendChild(sec);
+      const openMap = cfg.sectionOpen && typeof cfg.sectionOpen === 'object' ? cfg.sectionOpen : {};
+      grp.open = title in openMap ? !!openMap[title] : title === '总开关'; // 默认只展开总开关
+      grp.addEventListener('toggle', () => {
+        cfg.sectionOpen = { ...(cfg.sectionOpen && typeof cfg.sectionOpen === 'object' ? cfg.sectionOpen : {}), [title]: grp.open };
+        save();
+      });
+      $('pb-toggles').appendChild(grp);
+      groups.push({ title, el: grp, cnt: sum.querySelector('.cnt'), keys: items.map((x) => x[0]) });
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump');
+    { // 寻路方案切换（放在「移动」分组里）：原寻路 = 直线势场；新寻路 = A* 智能绕障
+      const mv = groups.find((g) => g.title === '移动');
+      const row = document.createElement('div'); row.className = 'row'; row.style.cursor = 'default';
+      row.innerHTML = `<span>寻路方案</span><select id="pb-navmode"><option value="field">原寻路（直线势场）</option><option value="astar">新寻路（A* 智能绕障）</option></select>`;
+      mv?.el.querySelector('.sec')?.appendChild(row);
+    }
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), navMode = $('pb-navmode'), expSel = $('pb-expx'),
+      exRepairSel = $('pb-exrepair'), exModeSel = $('pb-exmode'), exMapSel = $('pb-exmap');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // 切换跳跃方式
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // 终极技门槛
@@ -2049,14 +4876,26 @@
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), sealIn = num('pb-sealn', 'sealCount', 0, 3, 0),
       wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2),
-      mgIn = num('pb-mgold', 'meowthGold', 0, 99999999, 10000), maIn = num('pb-mall', 'meowthAllGold', 0, 99999999, 50000);
+      mgIn = num('pb-mgold', 'meowthGold', 0, 99999999, 10000), maIn = num('pb-mall', 'meowthAllGold', 0, 99999999, 50000),
+      smIn = num('pb-smin', 'shopMinScore', 0, 9999, 160);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // 记住是自己改过的 // 数字设置：超出范围自动夹回去
     function sync() {                            // 把设置同步到界面
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
+      for (const g of groups) {                  // 分组标题上的已开启数量
+        const on = g.keys.filter((k) => !!cfg[k]).length;
+        g.cnt.textContent = `${on}/${g.keys.length}`;
+        g.cnt.classList.toggle('any', on > 0);
+      }
+      if (advEl) advEl.open = !!cfg.advOpen;
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; ult.value = cfg.ultMin;
+      if (expSel) expSel.value = ['fast', 'smart', 'safe'].includes(cfg.expExtract) ? cfg.expExtract : 'smart';
+      if (exRepairSel) exRepairSel.value = cfg.expRepairScope === 'all' ? 'all' : 'equipped';
+      if (exModeSel) exModeSel.value = ['auto', 'normal', 'scav'].includes(cfg.expStartMode) ? cfg.expStartMode : 'auto';
+      if (exMapSel) exMapSel.value = ['current', 'wilds', 'safari'].includes(cfg.expStartMap) ? cfg.expStartMap : 'current';
+      if (navMode) navMode.value = cfg.pathfind === false ? 'field' : 'astar';
       fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; sealIn.value = Math.max(0, Math.min(3, Math.floor(+cfg.sealCount || 0))); wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
-      mgIn.value = cfg.meowthGold ?? 10000; maIn.value = cfg.meowthAllGold ?? 50000;
+      mgIn.value = cfg.meowthGold ?? 10000; maIn.value = cfg.meowthAllGold ?? 50000; smIn.value = cfg.shopMinScore ?? 160;
       if (logWin) {
         if (cfg.logPanel) { logWin.style.display = ''; placeLog(); } else logWin.style.display = 'none';
         logWin.classList.toggle('locked', !!cfg.logLocked);
@@ -2064,12 +4903,26 @@
         logLockBtn.classList.toggle('on', !!cfg.logLocked);
         logLockBtn.title = cfg.logLocked ? '已锁定：背景完全透明，禁止拖动/缩放（点此解锁）' : '锁定：禁止拖动/缩放并把背景变为完全透明';
         logWin.querySelector('.lwh').title = cfg.logLocked ? '已锁定（禁止拖动）；点「解锁」恢复' : '拖动标题栏移动；拖右下角调整大小';
+        for (const b of logTabs) b.classList.toggle('on', tabOn(b.dataset.tab) === tabOn(cfg.logTab));
+        renderLog();
       }
       el.classList.toggle('min', cfg.collapsed);
       el.style.display = cfg.panelHidden ? 'none' : '';
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
     }
     sync();
+    if (navMode) navMode.onchange = () => {
+      cfg.pathfind = navMode.value !== 'field'; save(); sync();
+      const msg = cfg.pathfind ? '寻路方案：新寻路（A* 智能绕障）' : '寻路方案：原寻路（直线势场）';
+      log(msg); logNav('决策：' + msg);
+    };
+    if (expSel) expSel.onchange = () => {
+      cfg.expExtract = ['fast', 'smart', 'safe'].includes(expSel.value) ? expSel.value : 'smart'; save(); sync();
+      log('大探险撤离策略：' + ({ fast: '最快撤离（第一班）', smart: '智能撤离（满包/高价值/红夜前）', safe: '红夜前最后一班' }[cfg.expExtract] || cfg.expExtract));
+    };
+    if (exRepairSel) exRepairSel.onchange = () => { cfg.expRepairScope = exRepairSel.value === 'all' ? 'all' : 'equipped'; save(); sync(); log('大探险修理范围：' + (cfg.expRepairScope === 'all' ? '全部磨损装备' : '只修已穿戴 4 槽')); };
+    if (exModeSel) exModeSel.onchange = () => { cfg.expStartMode = ['auto', 'normal', 'scav'].includes(exModeSel.value) ? exModeSel.value : 'auto'; save(); sync(); log('大探险下一局模式：' + ({ auto: '沿用上一局', normal: '普通山谷', scav: '采集者' }[cfg.expStartMode] || cfg.expStartMode)); };
+    if (exMapSel) exMapSel.onchange = () => { cfg.expStartMap = ['current', 'wilds', 'safari'].includes(exMapSel.value) ? exMapSel.value : 'current'; save(); sync(); log('大探险下一局地图：' + ({ current: '保持当前选择', wilds: '野性山谷', safari: '狩猎地带' }[cfg.expStartMap] || cfg.expStartMap)); };
     pref.onchange = () => { cfg.prefer = pref.value; save(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
@@ -2151,17 +5004,34 @@
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
       $('pb-tg').textContent = inRun && state.allowed && state.target ? '正在去拿：' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-      const left = run && !run.endless && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
+      const expMode = !!run?.expedition;
+      let left = '-';
+      if (run && expMode) {                      // 大探险：显示本次撤离点剩余 / 下次撤离倒计时
+        const e = run.expedition;
+        if (e.out || (e.lifting || 0) > 0) left = '撤离中';
+        else if (e.openExit) left = `撤离 ${Math.max(0, Math.ceil(e.openLeft || 0))}s`;
+        else {
+          let nw = null;
+          try { nw = typeof e.nextWindow === 'function' ? e.nextWindow() : null; } catch {}
+          if (nw?.at != null) left = `撤离 ${fmt(Math.max(0, nw.at - (run.time || 0)))}`;
+          else left = e.night ? '红夜' : '无撤离';
+        }
+      } else if (run && !run.endless && !run.tower) left = fmt(Math.max(0, 600 - (run.stageTime || 0)));
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
       $('pb-stats').innerHTML =
-        cell('本局时间', run ? fmt(run.time || 0) : '-') + cell('区域剩余', left) +
+        cell('本局时间', run ? fmt(run.time || 0) : '-') + cell(expMode ? (run.expedition.openExit ? '撤离窗口' : '下次撤离') : '区域剩余', left) +
         cell('等级', run?.player?.level ?? '-') + cell('金钱', run ? Math.floor(run.gold || 0) : '-') +
         cell('击杀', run?.stats?.kills ?? '-') + cell('已刷局数', state.runsDone) + cell('累计击杀', state.totalKills);
       $('pb-log').textContent = state.log.slice(0, 6).join('\n');
-      if (logBody) {
-        const txt = state.log.join('\n') || '（暂无记录）';
-        if (logBody.textContent !== txt) logBody.textContent = txt;
-      }
+      if (logBody) renderLog();
+      try { expHubRepairTick(performance.now()); } catch {}
+      try { expHubRefugeTick(performance.now()); } catch {}
+      try { expHubEquipTick(performance.now()); } catch {}
+      try { expHubSellTick(performance.now()); } catch {}
+      try { expHubExpandTick(performance.now()); } catch {}
+      try { expHubOverflowSellTick(performance.now()); } catch {}
+      try { expHubOverflowPackTick(performance.now()); } catch {}
+      try { expHubNextTick(performance.now()); } catch {}
     }, 300);
   }
 
@@ -2171,6 +5041,6 @@
     document.getElementById('pb-bot')?.remove();
     document.getElementById('pb-logwin')?.remove();
   }
-  window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // 给启动器的条件断点调用
+  window.__pbBot = { frame, levelUp, itemChoice, blessing, cardOffer, shopInfo, cfg, state, stop }; // 给启动器的条件断点调用
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // 页面加载完再画面板
 })();
