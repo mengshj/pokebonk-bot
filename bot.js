@@ -1,5 +1,5 @@
 // PokéBonk 辅助脚本（页面端）。由 launcher.mjs 注入到游戏页面。
-// 只在离线 / 非排名的单人局运行；检测到排名局、合作、对战时自动暂停（这一项不可关闭）。
+// 离线 / 非排名 / 排名 / 合作 / 对战局均支持自动运行；权限判定统一集中在 checkAllowed(run)。
 (() => {                                         // 立即执行函数：把所有变量关在自己的作用域里，不污染游戏
   if (window.__pbBot && !window.__pbReload) return; // 已经注入过一次就不再重复注入（页面重载/启动器重复执行时）
   if (window.__pbBot?.stop) window.__pbBot.stop(); // 热更新（window.__pbReload = true 时）：先停掉旧版本
@@ -211,14 +211,15 @@
   //   ticket.id 为空         → 同上，没有服务器端对局
   //   ticket.ranked          → 服务器判定这局是否进排行榜
   // 所有自动功能（走位、收集、互动、捕捉、首领、传送门、选卡、选道具、祝福、弹窗、自动下一局）都先经过这里。
+  // 当前策略：离线局 / 非排名局 / 排名局 / 合作局 / 对战局全部允许自动操作；如以后要收紧，只改这个函数。
   function checkAllowed(run) {
     const t = run?.meta?.ticket;                               // 取出这局的对局票据
-    if (!t) return [true, '没有对局信息'];        // 读不到票据 → 保守暂停
-    if (run.coop) return [true, '合作局'];         // 多人合作
-    if (run.duel) return [true, '对战局'];         // 对战
+    if (!t) return [true, '没有对局信息，运行中'];   // 读不到票据 → 仍运行
+    if (run.coop) return [true, '合作局，运行中'];    // 多人合作
+    if (run.duel) return [true, '对战局，运行中'];    // 对战
     if (t.offline || !t.id) return [true, '离线局，运行中'];  // 离线局 → 允许
     if (t.ranked === false) return [true, '非排名局，运行中']; // 服务器明确不计排名 → 允许
-    return [true, '排名局，已暂停'];                        // 其余（排名局）→ 暂停
+    return [true, '排名局，运行中'];                        // 其余（排名局）→ 也运行
   }
   // =====================================================================================
 
@@ -4818,7 +4819,7 @@
         if (btns.length === 3) { btns[1].click(); log('离线游玩'); state.restartAt = 0; }
       }
       if (!cfg.enabled || !cfg.autoRestart || !run || run.state !== 'over' || state.restartTimer) return;
-      if (!state.runAllowed) return;             // 刚结束的这局不允许（排名局等）→ 不自动开下一局
+      if (!state.runAllowed) return;             // 刚结束的这局权限不允许（checkAllowed 判定）→ 不自动开下一局
       const again = document.querySelector('.sm-modal button.btn.green.big'); // 结算界面的“再来一局”
       if (!again) return;
       if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) { cfg.autoRestart = false; save(); log('已达局数上限，停止'); return; }
@@ -4967,7 +4968,7 @@
           </div>
         </details>
         <div class="sec"><h4>记录</h4><div class="log" id="pb-log"></div></div>
-        <div class="foot">WASD / 方向键随时手动接管<br>排名局 / 合作 / 对战自动暂停 · F4 隐藏或显示主面板</div>
+        <div class="foot">WASD / 方向键随时手动接管<br>离线 / 排名 / 合作 / 对战均支持自动操作 · F4 隐藏或显示主面板</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
