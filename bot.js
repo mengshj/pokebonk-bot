@@ -612,7 +612,7 @@
     let lastObs = { x: 0, z: 0, at: 0, cmdX: 0, cmdZ: 0, turn: false };
     // 2026-12-30 性能：A* 统计 + 单帧预算。一帧内最多花 FRAME_BUDGET_MS 跑 A*，超预算的查询按未知（null）处理，
     // 让候选退回首帧评分/直线走位，下一帧再算，避免瞬间多目标同时寻路卡住游戏帧。
-    let astarCalls = 0, astarMs = 0, astarFails = 0, astarMaxMs = 0, lastAstarSlowLog = 0, budgetAt = 0, budgetUsed = 0;
+    let astarCalls = 0, astarMs = 0, astarFails = 0, astarBudgetFails = 0, astarMaxMs = 0, lastAstarSlowLog = 0, budgetAt = 0, budgetUsed = 0;
     const FRAME_BUDGET_MS = 4;
     function overBudget(now) {
       if (now - budgetAt > 16) { budgetAt = now; budgetUsed = 0; }
@@ -770,13 +770,13 @@
       push({ f: h(scx, scz), k: sk, x: scx, z: scz });
       const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
       let expand = 0, reached = false;
-      const tStart = performance.now(), CALL_BUDGET_MS = 2; // 单次 A* 时间上限：每 64 次扩展检查一次，避免单次调用卡住游戏帧
+      const tStart = performance.now(), CALL_BUDGET_MS = 1.5; // 单次 A* 时间上限：每 16 次扩展检查一次，避免单次调用卡住游戏帧
       while (heap.length) {
         const cur = pop();
         if (closed.has(cur.k)) continue;
         closed.add(cur.k);
         if (++expand > maxExpand) return { fail: 'budget' };
-        if ((expand & 63) === 0 && performance.now() - tStart > CALL_BUDGET_MS) return { fail: 'budget' };
+        if ((expand & 15) === 0 && performance.now() - tStart > CALL_BUDGET_MS) return { fail: 'budget' };
         if (cur.k === gk) { reached = true; break; }
         const g0 = gScore.get(cur.k);
         for (const [dx, dz, cost] of dirs) {
@@ -821,7 +821,7 @@
           logNav(`性能：A* 单次耗时 ${dt.toFixed(1)}ms（上限 ${maxExpand} 扩展，${res.cells ? '成功' : '失败 ' + res.fail}）`);
         }
       }
-      if (!res.cells) astarFails++;
+      if (!res.cells) { astarFails++; if (res.fail === 'budget') astarBudgetFails++; }
       return res;
     }
     function smooth(x, z, tx, tz, cells) {
@@ -943,11 +943,11 @@
       return {
         path: path ? { tx: +path.tx.toFixed(1), tz: +path.tz.toFixed(1), wp: path.wp.length, i: path.i } : null,
         blocked: blocked.size, banned: banned.size, cache: cache.size,
-        failKey, astar: { calls: astarCalls, ms: +astarMs.toFixed(2), fails: astarFails, maxMs: +astarMaxMs.toFixed(2) },
+        failKey, astar: { calls: astarCalls, ms: +astarMs.toFixed(2), fails: astarFails, budgetFails: astarBudgetFails, maxMs: +astarMaxMs.toFixed(2) },
       };
     }
     return { reset, observe, blockedAt, noteBlocked, clearAround, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision, debug,
-      stats: () => ({ astarCalls, astarMs, astarFails, astarMaxMs }) };
+      stats: () => ({ astarCalls, astarMs, astarFails, astarBudgetFails, astarMaxMs }) };
   })();
 
   // ==================== 自动走位（收集 + 躲怪） ====================
@@ -2496,14 +2496,14 @@
     try { return !!document.querySelector('.screen.exb, .exb-frame, .exb-nav, .exb-body'); } catch { return false; }
   }
   // 2026-12-30 性能：多个 expHub tick 共用同一份可见性检查结果（同一 now 只在第一次读 getClientRects）。
-  // 读布局在游戏每帧改 DOM 时可能触发同步回流，普通局每 300ms 原本要读 8 次。
-  let expHubVisCache = { at: -1, el: null };
+  // 读布局在游戏每帧改 DOM 时可能触发同步回流；不在基地时 1 秒才复查一次，进一步降低普通局布局开销。
+  let expHubVisCache = { at: -1, el: null, next: 0 };
   function expHubCheck(now) {
-    if (expHubVisCache.at !== now) {
-      const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-      expHubVisCache = { at: now, el: hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null };
-    }
-    return expHubVisCache.el;
+    if (now === expHubVisCache.at || now < expHubVisCache.next) return expHubVisCache.el;
+    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+    const el = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    expHubVisCache = { at: now, el, next: el ? now : now + 1000 };
+    return el;
   }
   function expHubRepairEquippedTick(now) {
     const reset = () => {
@@ -5370,7 +5370,7 @@
     addEventListener('keydown', onKey8, true); keyHandlers.push(onKey8);
 
     // 每 0.3 秒刷新状态栏、当前目标、统计和记录
-    let lastStatsHtml = '';
+    let lastStatsHtml = '', lastMainLogRev = -1;
     const hubTicks = [                          // 大探险基地自动化统一顺序（同一时间戳共享一次 hub 可见性检查）
       ['repair', expHubRepairTick], ['refuge', expHubRefugeTick], ['equip', expHubEquipTick], ['sell', expHubSellTick],
       ['expand', expHubExpandTick], ['overflowSell', expHubOverflowSellTick], ['overflowPack', expHubOverflowPackTick], ['next', expHubNextTick],
@@ -5384,9 +5384,13 @@
       const fresh = performance.now() - state.lastFrame < 1500;
       const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal'));
       const busy = inRun && !fresh;              // 对局中但游戏停着（选择中 / 暂停）
-      st.textContent = state.restartTimer ? '准备下一局…' : inRun ? state.reason + (busy ? '（选择中）' : '') : '不在对局中';
-      st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
-      $('pb-tg').textContent = inRun && state.allowed && state.target ? '正在去拿：' + cn(state.target) : '';
+      const stTxt = state.restartTimer ? '准备下一局…' : inRun ? state.reason + (busy ? '（选择中）' : '') : '不在对局中';
+      if (st.textContent !== stTxt) st.textContent = stTxt;
+      const stCls = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
+      if (st.className !== stCls) st.className = stCls;
+      const tgTxt = inRun && state.allowed && state.target ? '正在去拿：' + cn(state.target) : '';
+      const tgEl = $('pb-tg');
+      if (tgEl.textContent !== tgTxt) tgEl.textContent = tgTxt;
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const expMode = !!run?.expedition;
       let left = '-';
@@ -5407,7 +5411,7 @@
         cell('等级', run?.player?.level ?? '-') + cell('金钱', run ? Math.floor(run.gold || 0) : '-') +
         cell('击杀', run?.stats?.kills ?? '-') + cell('已刷局数', state.runsDone) + cell('累计击杀', state.totalKills);
       if (statsHtml !== lastStatsHtml) { lastStatsHtml = statsHtml; $('pb-stats').innerHTML = statsHtml; } // 值没变不重建 DOM
-      $('pb-log').textContent = state.log.slice(0, 6).join('\n');
+      if (logRev !== lastMainLogRev) { lastMainLogRev = logRev; $('pb-log').textContent = state.log.slice(0, 6).join('\n'); }
       if (logBody) renderLog();
       const dg = state.diag, ns = nav.stats();
       const fps = dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : '-';
@@ -5450,7 +5454,7 @@
         tickMs: +dg.tickMs.toFixed(2), tickMax: +dg.tickMax.toFixed(2),
         longTasks: dg.longTaskN, longTaskMax: +dg.longTaskMax.toFixed(1),
         fps: dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : null,
-        astar: { calls: ns.astarCalls, ms: +ns.astarMs.toFixed(2), fails: ns.astarFails, maxMs: +ns.astarMaxMs.toFixed(2) },
+        astar: { calls: ns.astarCalls, ms: +ns.astarMs.toFixed(2), fails: ns.astarFails, budgetFails: ns.astarBudgetFails, maxMs: +ns.astarMaxMs.toFixed(2) },
         errors: state.errCount,
       },
       errors: { count: state.errCount, last: state.lastErr },
