@@ -193,6 +193,11 @@
     log: [],                   // 面板底部的最近动作记录
     navLog: [],                // 寻路 / 卡墙绕路日志（独立日志面板的「寻路日志」页签）
     diag: { frameMs: 0, frameMax: 0, steerMs: 0, steerMax: 0, lastAt: 0, maxAt: 0 }, // 运行诊断：帧间隔/steer 耗时（面板显示）
+    devTrace: false,           // 开发调试：开启后记录最近一次 steer 候选评分/决策（window.__pbBot.setTrace(true)）
+    lastInfo: null,            // 开发调试：最近一次 steer 的统计信息 { danger, close, near10, ... }
+    lastDir: null,             // 开发调试：最近一次 steer 输出方向 [x, z]
+    lastSteer: null,           // 开发调试：最近一次目标选择的候选/最佳快照
+    traceCands: null,          // 开发调试：pickCands 计算的候选最终代价
   };
   let logRev = 0;              // 日志版本号：面板只在有新日志时重绘日志框，否则每次定时器都 join 80 行很浪费
   const pushLog = (arr, msg) => { logRev++; arr.unshift(new Date().toLocaleTimeString() + ' ' + msg); arr.length = Math.min(arr.length, 80); }; // 记一条日志，保留最近 80 条
@@ -899,7 +904,14 @@
       lastTargetLog = { key: k, label: nm, at: now };
       logNav(`决策：选中目标「${nm}」${detail ? '（' + detail + '）' : ''}`);
     }
-    return { reset, observe, blockedAt, noteBlocked, clearAround, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision,
+    function debug() {
+      return {
+        path: path ? { tx: +path.tx.toFixed(1), tz: +path.tz.toFixed(1), wp: path.wp.length, i: path.i } : null,
+        blocked: blocked.size, banned: banned.size, cache: cache.size,
+        failKey, astar: { calls: astarCalls, ms: +astarMs.toFixed(2), fails: astarFails },
+      };
+    }
+    return { reset, observe, blockedAt, noteBlocked, clearAround, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision, debug,
       stats: () => ({ astarCalls, astarMs, astarFails }) };
   })();
 
@@ -951,6 +963,7 @@
     const en = run.enemies;                      // 敌人池：一组按下标对齐的数组（x[i]、z[i]、alive[i]…）
     if (!p || !en) return null;                  // 还没加载好就不动
     foes.length = 0; hunts.length = 0;           // 复用上一帧的数组
+    if (state.devTrace) { state.lastSteer = null; state.traceCands = null; } // 调试快照每帧重置（提前返回的分支会显示 null）
     const exp = run.expedition;                  // 大探险 / 探险模式状态（mode='expedition'），普通局为 null
     const expLeaving = !!(exp && (exp.out || (exp.lifting || 0) > 0)); // 正在撤离/起飞升空阶段
     if (expLeaving) return null;                 // 已开始撤离/起飞：原地不动，等结算
@@ -1298,16 +1311,22 @@
       }
     };
     const pickCands = () => {                    // 对前 10 个候选按路径距离重新打分
+      const trace = state.devTrace ? [] : null; // 仅调试时记录候选最终代价
       for (const c of topCands) {
         let cost = c.baseCost;
         let pd = c.d;
         if (cfg.pathfind) {
           const r = nav.pathLen(p.x, p.z, c.x, c.z, selNow, c.label);
-          if (r === Infinity) continue;           // 完全到不了 → 跳过（导航层已记录失败）
+          if (r === Infinity) {                  // 完全到不了 → 跳过（导航层已记录失败）
+            if (trace) trace.push({ label: c.label || '', x: +c.x.toFixed(1), z: +c.z.toFixed(1), d: +c.d.toFixed(1), base: +c.baseCost.toFixed(2), cost: null, note: '不可达' });
+            continue;
+          }
           if (typeof r === 'number') { pd = r; cost = (r + 2 + 0.5 * c.next) / c.w * c.mul; }
         }
+        if (trace) trace.push({ label: c.label || '', x: +c.x.toFixed(1), z: +c.z.toFixed(1), d: +pd.toFixed(1), base: +c.baseCost.toFixed(2), cost: +cost.toFixed(2) });
         if (cost < bestCost) { bestCost = cost; best = { x: c.x, z: c.z, d: pd, label: c.label, stay: c.stay, keep: c.keep }; bestReason = '评分'; }
       }
+      if (trace) { trace.sort((a, b) => (a.cost == null ? Infinity : a.cost) - (b.cost == null ? Infinity : b.cost)); state.traceCands = trace; }
     };
     const ia = run.interactables;
     // ---- 强制目标：剩 3 分钟一定去召唤首领；首领打完一定去传送门 ----
@@ -1516,6 +1535,18 @@
     state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // 给下一帧做“目标粘性”
     let gx = 0, gz = 0;                          // 目标吸引力
     state.target = best ? best.label : '';
+    if (state.devTrace) {
+      state.lastSteer = {
+        at: Math.round(selNow), target: state.target || '',
+        best: best ? {
+          label: best.label || '', x: +best.x.toFixed(1), z: +best.z.toFixed(1),
+          d: Number.isFinite(best.d) ? +best.d.toFixed(1) : null,
+          cost: Number.isFinite(bestCost) ? +bestCost.toFixed(2) : null, reason: bestReason || '',
+        } : null,
+        forced: forced ? (forced.label || '') : '',
+        candidates: state.traceCands || [],
+      };
+    }
     if (best) {
       const dx = best.x - p.x, dz = best.z - p.z, d = Math.hypot(dx, dz) || 1;
       // 2026-12-24 捡道具防“旁边晃”：地面拾取物已经贴近（<1.8m）但 2.5 秒内距离没有实质缩短 →
@@ -1692,6 +1723,7 @@
       const steerDt = performance.now() - steerAt;
       dg.steerMs = dg.steerMs ? dg.steerMs * 0.92 + steerDt * 0.08 : steerDt;
       if (steerDt > dg.steerMax) dg.steerMax = steerDt;
+      state.lastInfo = info; state.lastDir = dir; // 开发调试快照用
 
       // --- 裂隙自动化（2026-12-19 适配大地图裂隙场：use→撕裂口 entrance→走近按 E→弃牌卡→openOnMap→startField 当场开场）---
       // 机制（build mxtfzndz buildplan.js 源码实证）：
@@ -5343,12 +5375,65 @@
     }, 300);
   }
 
+  // 开发调试：返回当前运行快照（JSON 安全），供 launcher.mjs 的本地调试接口 / debug.mjs 使用
+  function debugInfo() {
+    const safe = (f, d) => { try { return f(); } catch { return d; } };
+    const r = state.run, dg = state.diag, ns = nav.stats();
+    return {
+      at: new Date().toISOString(),
+      bot: {
+        enabled: cfg.enabled, pathfind: cfg.pathfind, allowed: state.allowed, reason: state.reason,
+        target: state.target, lastFrameAgeMs: state.lastFrame ? Math.round(performance.now() - state.lastFrame) : null,
+        devTrace: !!state.devTrace,
+      },
+      diag: {
+        frameMs: +dg.frameMs.toFixed(2), frameMax: +dg.frameMax.toFixed(2),
+        steerMs: +dg.steerMs.toFixed(3), steerMax: +dg.steerMax.toFixed(3),
+        fps: dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : null,
+        astar: { calls: ns.astarCalls, ms: +ns.astarMs.toFixed(2), fails: ns.astarFails },
+      },
+      hooks: window.__pbHooks || null,
+      player: r ? safe(() => ({
+        x: +r.player.pos.x.toFixed(2), z: +r.player.pos.z.toFixed(2),
+        hp: r.player.hp, maxHp: r.player.maxHp, level: r.player.level,
+      }), null) : null,
+      run: r ? safe(() => ({
+        state: r.state, mode: r.expedition ? 'expedition' : r.endless ? 'endless' : 'normal',
+        stage: r.stage, stageTime: +(r.stageTime || 0).toFixed(1), time: +(r.time || 0).toFixed(1),
+        gold: Math.floor(r.gold || 0), kills: r.stats?.kills ?? null, bossAlive: !!r.boss?.alive,
+      }), null) : null,
+      expedition: r?.expedition ? safe(() => {
+        const e = r.expedition;
+        return {
+          out: !!e.out, lifting: e.lifting || 0, night: !!e.night,
+          openExit: e.openExit ? { x: +e.openExit.x.toFixed(1), z: +e.openExit.z.toFixed(1), left: +(e.openLeft || 0).toFixed(1) } : null,
+          channel: +(e.channel || 0).toFixed(1), channelNeed: e.channelNeed ?? null,
+        };
+      }, null) : null,
+      enemies: r ? safe(() => {
+        const en = r.enemies; let alive = 0, near = 0;
+        const px = r.player.pos.x, pz = r.player.pos.z;
+        for (let i = 0; i < en.n; i++) {
+          if (!en.alive[i] || (en.dying?.[i] > 0) || (en.charm?.[i] > 0)) continue;
+          alive++;
+          if (Math.hypot(en.x[i] - px, en.z[i] - pz) < 15) near++;
+        }
+        return { alive, near };
+      }, null) : null,
+      combat: state.lastInfo ? { ...state.lastInfo } : null,
+      dir: state.lastDir ? [+state.lastDir[0].toFixed(3), +state.lastDir[1].toFixed(3)] : null,
+      steer: state.lastSteer,
+      nav: safe(() => nav.debug(), null),
+      logs: { main: state.log.slice(0, 12), nav: state.navLog.slice(0, 12) },
+    };
+  }
   function stop() {                              // 停掉这个版本：清定时器、热键、面板（热更新用）
     timers.forEach(clearInterval); keyHandlers.forEach((h) => removeEventListener('keydown', h, true));
     if (state.restartTimer) clearTimeout(state.restartTimer);
     document.getElementById('pb-bot')?.remove();
     document.getElementById('pb-logwin')?.remove();
   }
-  window.__pbBot = { frame, levelUp, itemChoice, blessing, cardOffer, shopInfo, cfg, state, stop }; // 给启动器的条件断点调用
+  window.__pbBot = { frame, levelUp, itemChoice, blessing, cardOffer, shopInfo, cfg, state, stop,
+    debug: debugInfo, setTrace: (v) => { state.devTrace = !!v; if (!v) { state.lastSteer = null; state.traceCands = null; } return state.devTrace; } }; // 给启动器的条件断点 / 调试接口调用
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // 页面加载完再画面板
 })();

@@ -6,9 +6,11 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { createServer } from 'node:http';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 9333;
+const DEBUG_PORT = Number(process.env.PB_DEBUG_PORT) || 9334;            // 本地开发调试接口端口（仅 127.0.0.1）
 const CFG = join(here, 'game-path.txt');                                 // 找到的游戏路径存这里，下次直接用
 
 // ---------- 自动找游戏 exe：每台电脑都不用手动改路径 ----------
@@ -179,6 +181,76 @@ async function main() {
   const syncHooks = () => send('Runtime.evaluate', {
     expression: `window.__pbHooks=${JSON.stringify(Object.fromEntries(HOOKS.map((h) => [h.name, done.has(h.name)])))}`,
   }, 3000).catch(() => {});
+
+  // ---------- 本地开发调试接口（仅 127.0.0.1，供 debug.mjs 使用；读取状态 / 日志 / 执行表达式 / SSE 推送）----------
+  const evalJson = async (expression, timeoutMs = 5000) => {
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true }, timeoutMs);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || '页面执行异常');
+    const v = r.result?.value;
+    if (typeof v === 'string') { try { return JSON.parse(v); } catch { return v; } }
+    return v;
+  };
+  const statusExpr = `window.__pbBot&&window.__pbBot.debug?JSON.stringify(window.__pbBot.debug()):JSON.stringify({error:'bot 尚未注入或未就绪'})`;
+  const logsExpr = (n) => `window.__pbBot&&window.__pbBot.state?JSON.stringify({main:window.__pbBot.state.log.slice(0,${n}),nav:window.__pbBot.state.navLog.slice(0,${n})}):JSON.stringify({error:'bot 尚未注入'})`;
+  const evalUserExpr = async (code) => {
+    const r = await send('Runtime.evaluate', { expression: String(code), returnByValue: true, awaitPromise: true }, 10000);
+    if (r.exceptionDetails) return { ok: false, error: r.exceptionDetails.exception?.description || r.exceptionDetails.text || '执行异常' };
+    const v = r.result?.value;
+    return { ok: true, value: v === undefined ? (r.result?.description ?? null) : v };
+  };
+  const readBody = (req) => new Promise((res, rej) => {
+    let s = '';
+    req.on('data', (c) => { s += c; if (s.length > 2e6) { req.destroy(); rej(new Error('请求体过大')); } });
+    req.on('end', () => res(s));
+    req.on('error', rej);
+  });
+  const sendJson = (res, code, obj) => {
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(obj));
+  };
+  let debugSrv = null;
+  function startDebugServer() {
+    if (debugSrv) return;
+    debugSrv = createServer(async (req, res) => {
+      try {
+        const u = new URL(req.url, `http://127.0.0.1:${DEBUG_PORT}`);
+        if (u.pathname === '/api/status') {
+          sendJson(res, 200, await evalJson(statusExpr));
+        } else if (u.pathname === '/api/logs') {
+          const n = Math.max(1, Math.min(80, Math.floor(+u.searchParams.get('n') || 80)));
+          sendJson(res, 200, await evalJson(logsExpr(n)));
+        } else if (u.pathname === '/api/eval') {
+          const code = req.method === 'POST' ? await readBody(req) : (u.searchParams.get('expr') || '');
+          sendJson(res, 200, await evalUserExpr(code));
+        } else if (u.pathname === '/api/trace') {
+          const raw = req.method === 'POST' ? await readBody(req) : (u.searchParams.get('on') || '');
+          const on = /^(1|true|on|yes)$/i.test(raw.trim());
+          sendJson(res, 200, await evalJson(`window.__pbBot&&window.__pbBot.setTrace?JSON.stringify({devTrace:window.__pbBot.setTrace(${on})}):JSON.stringify({error:'bot 尚未注入'})`));
+        } else if (u.pathname === '/api/stream') {
+          const ms = Math.max(200, Math.min(5000, Math.floor(+u.searchParams.get('interval') || 1000)));
+          res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
+          res.write(': connected\n\n');
+          let closed = false, busy = false;
+          const tick = async () => {
+            if (closed || busy) return;
+            busy = true;
+            try { const d = await evalJson(statusExpr); if (!closed) res.write(`data: ${JSON.stringify(d)}\n\n`); }
+            catch (e) { if (!closed) res.write(`event: error\ndata: ${JSON.stringify(String(e?.message || e))}\n\n`); }
+            finally { busy = false; }
+          };
+          const timer = setInterval(tick, ms);
+          tick();
+          res.on('close', () => { closed = true; clearInterval(timer); });
+        } else {
+          sendJson(res, 404, { error: '可用接口：/api/status /api/logs /api/eval /api/trace /api/stream' });
+        }
+      } catch (e) {
+        try { if (!res.headersSent) sendJson(res, 500, { error: String(e?.message || e) }); else res.end(); } catch {}
+      }
+    });
+    debugSrv.on('error', (e) => console.log(`调试接口启动失败（127.0.0.1:${DEBUG_PORT}）：${e.message}`));
+    debugSrv.listen(DEBUG_PORT, '127.0.0.1', () => console.log(`调试接口：http://127.0.0.1:${DEBUG_PORT}（node debug.mjs status|watch|logs|eval|trace|dump）`));
+  }
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id) {
@@ -216,6 +288,7 @@ async function main() {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: BOT });
   await send('Runtime.evaluate', { expression: BOT });
   await send('Debugger.enable');
+  startDebugServer();
   await sleep(4000);
   await syncHooks();
   const missing = HOOKS.filter((h) => !done.has(h.name)).map((h) => h.name);

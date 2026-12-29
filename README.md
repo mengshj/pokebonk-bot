@@ -93,6 +93,7 @@ PokéBonk 电脑版的挂机刷局辅助：自动走位、收集、抓宝可梦�
 - **喵喵商店智能购买升级**（2026-12-21，build mxx4lhb2 0.11.41 源码实证）：源码里 `run.shop.stock` 只有 `{key, price, sold}`，道具真实定义（`rarity / mods / max / name`）在游戏道具表；`showShop` 渲染 `.cards button.card`（`.cap` 持有数 `n/max`、`.rar` 稀有度、`.price.ok/.sold/.no`）；`$ci206r` 检查持有上限，`$5q3q4i` 让超出 `2+floor(chestsBought/3)` 的每次购买按稀有度抬高后续商店价格，`$zla06b` 刷新价按 `1.5^shopRerolls` 递增。升级内容：① `launcher.mjs` 新增「喵喵商店」hook，在 `showShop` 时把整张道具表与库存 `have/max/can` 传给 `__pbBot.shopInfo()`；bot.js 无 hook 数据时退化用 DOM `.cap/.rar/.rar` 解析。② 购买改为评分制：方案内道具（+5000）最优先，其余用现有 `itemScore`（稀有度×90 + 属性 mods 收益 + 特殊道具表），低于 `shopMinScore`（默认 160，面板「策略参数 → 喵喵只买评分≥（0=不限）」可调）不买；持有已满 (`have>=max` / `can=false`) 跳过。③ 金币 > `meowthAllGold`（默认 5 万，面板改名「喵喵批量购买阈值」）：批量模式每轮买「方案/评分达标且买得起」的道具（按评分降序），买得起就刷新继续找，直到刷新不起或 300 轮保护；未达阈值：方案内道具全买 + 评分最高的非方案一件，都不值得则直接离开不刷新（不再无脑“买第一件买得起的”/“买光货架”）。④ 购买日志输出名称、方案标记、评分、件数/刷新次数/花费/剩余金币；API 不可用时通用弹窗兜底也按同一评分选最优卡片。
 - **大探险结束后自动下一局不再误入普通模式**（2026-12-23，build mxzznuqh 源码实证）：大探险结算弹窗点 `Volver al PC de Bill`（`.sm-modal button.btn.green.big`）时，游戏 `onHub` 先 `toMenu()` 渲染主菜单屏幕，再 `Kw()` 切到 `.screen.exb` 基地屏幕；`setScreen()` 的切屏过渡（约 300ms）期间旧主菜单节点（含 `button.mm-item.play`）仍留在 DOM，而自动下一局 `restartDelay` 默认 5 秒恰好与 500ms 定时器同拍，`state.run=null` 后主菜单自动开局会抢点「开始游戏 → 经典模式」把下一局开成普通模式。新增 `expHubVisible()`（检测 `.screen.exb/.exb-frame/.exb-nav/.exb-body`），主菜单自动开局在其为真时跳过，基地由 `expHubNextTick()` 按上一局模式/地图正常开下一局大探险。
 - **性能优化与运行诊断**（2026-12-30）：① `steer()` 帧循环：`crowd()`/大招冲怪群改为 5m 空间网格查询（避免每个候选目标准遍历全部敌人），`foes`/`hunts`/`topCands` 改为跨帧复用，候选池由「每来一个就 sort」改为最多 10 项的插入排序；A* 加单帧 4ms 预算（超预算按未知/直线走位处理，下一帧再算）并统计调用次数/耗时/失败。② 面板 300ms 定时器：8 个大探险 tick 共享同一份基地可见性检查（同一时间戳只读一次 `getClientRects()`，普通局每 300ms 原先读 8 次）；统计卡片仅在数值变化时重建；日志面板用版本号判断是否有新日志。③ 面板新增「运行诊断」行：帧率/帧间隔与峰值、`steer` 耗时与峰值、A* 调用/耗时/失败、launcher 注入的挂钩覆盖数（launcher 把挂钩状态写到 `window.__pbHooks`，CDP 命令加 10s 超时防止卡死）。无新开关。
+- **开发调试接口与命令行**（2026-12-30）：`launcher.mjs` 增加仅监听 `127.0.0.1` 的调试 HTTP 服务（默认端口 9334，`PB_DEBUG_PORT` 可改）：`/api/status` 返回 `window.__pbBot.debug()` 运行快照（帧率/steer/A*/目标/血量/敌人/大探险/寻路状态/最近日志）、`/api/logs`、`/api/eval`、`/api/trace`、`/api/stream`（SSE）；`bot.js` 暴露 `window.__pbBot.debug()` 与 `setTrace(true)`（开启后记录最近一次 steer 的候选 top10 与最终代价、最佳目标，只存最新帧）；新增 `debug.mjs` 命令行（`status` / `watch` / `trace on|off` / `steer` / `logs -f` / `eval` / `dump`）。不增加面板开关，devTrace 默认关闭。
 
 ---
 
@@ -191,8 +192,9 @@ PokéBonk 电脑版的挂机刷局辅助：自动走位、收集、抓宝可梦�
 | 文件 | 作用 |
 | --- | --- |
 | `start.bat` | 双击这个启动 |
-| `launcher.mjs` | 启动器：找游戏、带调试端口启动、注入辅助 |
+| `launcher.mjs` | 启动器：找游戏、带调试端口启动、注入辅助；提供本地开发调试接口 |
 | `bot.js` | 辅助本体（走位、选卡、面板） |
+| `debug.mjs` | 开发调试命令行：实时查看状态/日志、执行表达式、记录 steer 候选 |
 | `game-path.txt` | 自动生成，记住游戏位置 |
 
 辅助不修改任何游戏文件，关掉黑色窗口、重启游戏就完全恢复原样。
@@ -211,3 +213,19 @@ node launcher.mjs        # 或直接双击 start.bat
 - `bot.js` 是纯前端脚本，无 npm 依赖；改完直接重启 `start.bat` 生效。
 - 游戏版本升级后如行为异常：游戏 main bundle 会随版本换混淆名，看 git log 里「0.11.5 build mx9dj4qd 源码实证」注释段落定位需要适配的混淆符号。
 - 本仓库不追逐排名局；只在离线/单人局运行，检测到排名局自动暂停（内置，不可关闭）。
+
+### 开发调试（实时监控）
+
+先运行 `node launcher.mjs`，启动器会在 `http://127.0.0.1:9334` 起一个仅本机可访问的调试接口（`PB_DEBUG_PORT` 可改端口），另开终端用 `debug.mjs` 实时调试：
+
+```bash
+node debug.mjs status                  # 打印一次状态概览（帧率/steer/A*/目标/血量/敌人/寻路/最近日志）
+node debug.mjs watch 1000              # 每秒刷新（--no-clear 保留滚动历史）
+node debug.mjs trace on                # 开启 steer 候选评分记录；之后 status 显示 top 候选与最终代价
+node debug.mjs steer                   # 查看最近一次目标选择快照
+node debug.mjs logs nav -f             # 跟踪寻路日志（也可 main/all）
+node debug.mjs eval "__pbBot.debug()"  # 在游戏页面执行任意 JS 表达式（只读调试为主）
+node debug.mjs dump                    # 把状态+日志保存到 debug-<时间>.json（已 gitignore）
+```
+
+对应接口：`GET /api/status`、`GET /api/logs?n=80`、`GET/POST /api/eval`（页面表达式）、`GET /api/trace?on=1`、`GET /api/stream?interval=1000`（SSE）。页面侧暴露 `window.__pbBot.debug()`（当前快照）和 `window.__pbBot.setTrace(true)`（记录 steer 候选）；面板诊断行同步显示帧率/steer/A*/挂钩覆盖。

@@ -36,6 +36,19 @@ node launcher.mjs "G:\PokeBonk\PokeBonk.exe"
 - `start.bat` 里只能写 ASCII（非 ASCII 文本在部分 Windows locale 下会破坏 cmd 解析）。
 - 所有验证都在真实游戏里手动完成；游戏升级后行为异常时，先用 git log / 注释里的 `build xxxx 源码实证` 定位失效的混淆符号或 DOM 选择器。
 
+开发调试（实时查看运行状态；需要先运行 `node launcher.mjs`，本地调试接口仅监听 `127.0.0.1:9334`，`PB_DEBUG_PORT` 可改）：
+
+```powershell
+node debug.mjs status                  # 帧率/steer/A*/目标/血量/敌人/寻路/最近日志
+node debug.mjs watch 1000              # 每秒刷新
+node debug.mjs trace on                # 开启 steer 候选记录（之后 status 显示候选最终代价）
+node debug.mjs logs nav -f             # 跟踪日志
+node debug.mjs eval "__pbBot.state"    # 在页面上下文执行表达式
+node debug.mjs dump                    # 导出状态+日志到 debug-<时间>.json（gitignore）
+```
+
+页面侧对应 `window.__pbBot.debug()` / `window.__pbBot.setTrace(bool)`；launcher 提供 `/api/status`、`/api/logs`、`/api/eval`、`/api/trace`、`/api/stream`（SSE）。调试快照只保存最新帧（`devTrace` 默认关闭，无额外热路径开销）。
+
 ## 桌面注入线架构（launcher.mjs + bot.js）
 
 **launcher.mjs**（Node 侧）：
