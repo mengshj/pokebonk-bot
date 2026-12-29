@@ -192,7 +192,13 @@
     holdSpace: false,          // 脚本是不是正按着空格（滑翔用），只松开自己按的
     log: [],                   // 面板底部的最近动作记录
     navLog: [],                // 寻路 / 卡墙绕路日志（独立日志面板的「寻路日志」页签）
-    diag: { frameMs: 0, frameMax: 0, steerMs: 0, steerMax: 0, lastAt: 0, maxAt: 0 }, // 运行诊断：帧间隔/steer 耗时（面板显示）
+    diag: {
+      frameMs: 0, frameMax: 0, steerMs: 0, steerMax: 0,
+      modalMs: 0, modalMax: 0, tickMs: 0, tickMax: 0,        // 500ms 弹窗处理 / 300ms 面板刷新耗时
+      longTaskN: 0, longTaskMax: 0, longTaskAt: 0,           // PerformanceObserver longtask 统计（>50ms 主线程长任务）
+      lastAt: 0, maxAt: 0,
+    },
+    errCount: 0, lastErr: null, // 异常统计：frame / 定时器 / 面板刷新捕获到的错误次数与最近一条 {at, where, msg}
     devTrace: false,           // 开发调试：开启后记录最近一次 steer 候选评分/决策（window.__pbBot.setTrace(true)）
     lastInfo: null,            // 开发调试：最近一次 steer 的统计信息 { danger, close, near10, ... }
     lastDir: null,             // 开发调试：最近一次 steer 输出方向 [x, z]
@@ -203,6 +209,24 @@
   const pushLog = (arr, msg) => { logRev++; arr.unshift(new Date().toLocaleTimeString() + ' ' + msg); arr.length = Math.min(arr.length, 80); }; // 记一条日志，保留最近 80 条
   const log = (msg) => pushLog(state.log, msg);       // 普通动作日志（主面板显示前 6 条，独立日志面板「游戏日志」显示全部）
   const logNav = (msg) => pushLog(state.navLog, msg); // 寻路日志（独立日志面板「寻路日志」页签）
+  function noteError(where, e) {                      // 记录被捕获的异常（供面板诊断 / debug.mjs 查看）
+    state.errCount++;
+    state.lastErr = { at: Date.now(), where, msg: String(e?.stack || e?.message || e).slice(0, 300) };
+  }
+  let longTaskObs = null;                             // 主线程长任务监控（>50ms；Chromium PerformanceObserver）
+  try {
+    if (typeof PerformanceObserver === 'function') {
+      longTaskObs = new PerformanceObserver((list) => {
+        const dg = state.diag;
+        for (const ent of list.getEntries()) {
+          dg.longTaskN++;
+          if (ent.duration > dg.longTaskMax) dg.longTaskMax = ent.duration;
+          dg.longTaskAt = performance.now();
+        }
+      });
+      longTaskObs.observe({ entryTypes: ['longtask'] });
+    }
+  } catch { longTaskObs = null; }
 
   // ==================== 【在线/排名模式检测】（始终开启，不可关闭） ====================
   // 返回 [是否允许运行, 面板上显示的状态文字]。
@@ -588,7 +612,7 @@
     let lastObs = { x: 0, z: 0, at: 0, cmdX: 0, cmdZ: 0, turn: false };
     // 2026-12-30 性能：A* 统计 + 单帧预算。一帧内最多花 FRAME_BUDGET_MS 跑 A*，超预算的查询按未知（null）处理，
     // 让候选退回首帧评分/直线走位，下一帧再算，避免瞬间多目标同时寻路卡住游戏帧。
-    let astarCalls = 0, astarMs = 0, astarFails = 0, budgetAt = 0, budgetUsed = 0;
+    let astarCalls = 0, astarMs = 0, astarFails = 0, astarMaxMs = 0, lastAstarSlowLog = 0, budgetAt = 0, budgetUsed = 0;
     const FRAME_BUDGET_MS = 4;
     function overBudget(now) {
       if (now - budgetAt > 16) { budgetAt = now; budgetUsed = 0; }
@@ -782,10 +806,18 @@
     function astar(sx, sz, tx, tz, maxExpand) {   // 包装：统计调用次数/耗时/失败，并累加单帧预算消耗
       const t0 = performance.now();
       astarCalls++;
-      let res;
+      let res, dt = 0;
       try { res = astarRaw(sx, sz, tx, tz, maxExpand); } finally {
-        const dt = performance.now() - t0;
+        dt = performance.now() - t0;
         astarMs += dt; budgetUsed += dt;
+        if (dt > astarMaxMs) astarMaxMs = dt;
+      }
+      if (dt > 3) {                               // 单次 A* 超过 3ms：记一条节流的慢寻路日志
+        const tn = performance.now();
+        if (tn - lastAstarSlowLog > 2000) {
+          lastAstarSlowLog = tn;
+          logNav(`性能：A* 单次耗时 ${dt.toFixed(1)}ms（上限 ${maxExpand} 扩展，${res.cells ? '成功' : '失败 ' + res.fail}）`);
+        }
       }
       if (!res.cells) astarFails++;
       return res;
@@ -909,11 +941,11 @@
       return {
         path: path ? { tx: +path.tx.toFixed(1), tz: +path.tz.toFixed(1), wp: path.wp.length, i: path.i } : null,
         blocked: blocked.size, banned: banned.size, cache: cache.size,
-        failKey, astar: { calls: astarCalls, ms: +astarMs.toFixed(2), fails: astarFails },
+        failKey, astar: { calls: astarCalls, ms: +astarMs.toFixed(2), fails: astarFails, maxMs: +astarMaxMs.toFixed(2) },
       };
     }
     return { reset, observe, blockedAt, noteBlocked, clearAround, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision, debug,
-      stats: () => ({ astarCalls, astarMs, astarFails }) };
+      stats: () => ({ astarCalls, astarMs, astarFails, astarMaxMs }) };
   })();
 
   // ==================== 自动走位（收集 + 躲怪） ====================
@@ -1387,7 +1419,7 @@
         state.target = '裂隙口交互（按 E 查看）';
       } else if (d > 22 && performance.now() - (state.riftGiveUpAt || 0) > 8000) {
         state.wantRift = null;  // 太远（口 30s 寿命内跑不到/已被消费）→ 放弃，8 秒冷却防刷屏
-        state.riftGiveUpAt = now;
+        state.riftGiveUpAt = performance.now();
         log('裂隙口太远/已过期，放弃导航');
       }
       else forced = { x: rw.x, z: rw.z, label: '走向裂隙口' };
@@ -1691,7 +1723,7 @@
       state.lastFrame = now;                     // 面板用它判断“是否在对局中”
       // 运行诊断：帧间隔/steer 耗时滑动平均 + 1 秒窗口峰值（面板显示，优化前后对比用）
       const dg = state.diag;
-      if (now - dg.maxAt > 1000) { dg.maxAt = now; dg.frameMax = 0; dg.steerMax = 0; }
+      if (now - dg.maxAt > 1000) { dg.maxAt = now; dg.frameMax = 0; dg.steerMax = 0; dg.modalMax = 0; dg.tickMax = 0; } // longTaskMax 保留累计峰值
       if (dg.lastAt) {
         const gap = now - dg.lastAt;
         if (gap > 0 && gap < 500) {
@@ -2065,8 +2097,12 @@
       const right = dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw);
       input.stickX = right; input.stickY = fwd;  // 写入虚拟摇杆；键盘方向键优先于它
     } catch (e) {
+      noteError('frame', e);
       // 不影响游戏，但留一条带节流的错误指纹：外部守护/面板能发现版本漂移导致的静默停摆
-      try { if (now - (state.lastErrLog || 0) > 30000) { state.lastErrLog = now; state.lastError = String(e?.message || e).slice(0, 120); } } catch {}
+      try {
+        const t = performance.now();
+        if (t - (state.lastErrLog || 0) > 30000) { state.lastErrLog = t; state.lastError = String(e?.message || e).slice(0, 120); }
+      } catch {}
     }
   }
 
@@ -4776,7 +4812,16 @@
         state.catchAt = 0; state.wdModalSince = 0; state.restartAt = 0;
         return;
       }
+      const modalAt = performance.now();
       handleModal(run, now);                     // 其它弹窗：用最简单的方式处理
+      const modalDt = performance.now() - modalAt;
+      const dgm = state.diag;
+      dgm.modalMs = dgm.modalMs ? dgm.modalMs * 0.9 + modalDt * 0.1 : modalDt;
+      if (modalDt > dgm.modalMax) dgm.modalMax = modalDt;
+      if (modalDt > 5 && modalAt - (state.lastSlowModalLog || 0) > 3000) {
+        state.lastSlowModalLog = modalAt;
+        logNav(`性能：弹窗处理耗时 ${modalDt.toFixed(1)}ms`);
+      }
       if (run) {                                 // 精灵球抓到了没有：这一局“已抓到”的数量变多 = 抓到了
         const n = (run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0);
         const cs = run.capture?.state, thrownOk = state.capWas === 'throwing' && cs === 'done'; // 扔出去的球 → done = 抓到（逃跑是从别的状态变 done）
@@ -4831,7 +4876,7 @@
         const btn = document.querySelector('.sm-modal button.btn.green.big');
         if (cfg.enabled && cfg.autoRestart && btn) { state.restartAt = performance.now(); state.run = null; btn.click(); }
       }, cfg.restartDelay * 1000);
-    } catch {}
+    } catch (e) { noteError('timer500', e); }
   }, 500);
 
   // ==================== 面板 UI ====================
@@ -5325,6 +5370,8 @@
     // 每 0.3 秒刷新状态栏、当前目标、统计和记录
     let lastStatsHtml = '';
     every(() => {
+      const tickStart = performance.now();
+      try {
       const st = $('pb-st'), run = state.run;
       // 游戏开着弹窗（选道具、升级、商店）或暂停时不会调用每帧函数，所以不能只看“最近有没有帧”：
       // 对局对象还在、没结束，并且（1.5 秒内有帧 / 不是“进行中”状态 / 屏幕上有弹窗）都算在对局中
@@ -5360,7 +5407,7 @@
       const fps = dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : '-';
       const hk = window.__pbHooks;
       const hkTxt = hk ? ` · 挂钩 ${Object.values(hk).filter(Boolean).length}/${Object.keys(hk).length}` : '';
-      const diagTxt = `帧 ${fps} FPS（间隔 ${dg.frameMs.toFixed(1)}ms / 峰值 ${dg.frameMax.toFixed(1)}）· steer ${dg.steerMs.toFixed(2)}ms / 峰值 ${dg.steerMax.toFixed(2)} · A* ${ns.astarCalls} 次 ${ns.astarMs.toFixed(1)}ms 失败 ${ns.astarFails}${hkTxt}`;
+      const diagTxt = `帧 ${fps} FPS（间隔 ${dg.frameMs.toFixed(1)}ms / 峰值 ${dg.frameMax.toFixed(1)}）· steer ${dg.steerMs.toFixed(2)}ms / 峰值 ${dg.steerMax.toFixed(2)} · A* ${ns.astarCalls} 次 ${ns.astarMs.toFixed(1)}ms 失败 ${ns.astarFails} 单次峰 ${ns.astarMaxMs.toFixed(1)}ms · 弹窗 ${dg.modalMs.toFixed(1)}/峰 ${dg.modalMax.toFixed(1)}ms · 刷新 ${dg.tickMs.toFixed(1)}/峰 ${dg.tickMax.toFixed(1)}ms · 长任 ${dg.longTaskN}/峰 ${dg.longTaskMax.toFixed(0)}ms · 异常 ${state.errCount}${hkTxt}`;
       const diagEl = $('pb-diag');
       if (diagEl.textContent !== diagTxt) diagEl.textContent = diagTxt;
       // 同一时间戳传给所有大探险 tick：它们共享一次 hub 可见性检查（见 expHubCheck）
@@ -5373,6 +5420,16 @@
       try { expHubOverflowSellTick(t); } catch {}
       try { expHubOverflowPackTick(t); } catch {}
       try { expHubNextTick(t); } catch {}
+      } catch (e) { noteError('panelTick', e); }
+      finally {
+        const dt = performance.now() - tickStart, dgt = state.diag;
+        dgt.tickMs = dgt.tickMs ? dgt.tickMs * 0.9 + dt * 0.1 : dt;
+        if (dt > dgt.tickMax) dgt.tickMax = dt;
+        if (dt > 5 && performance.now() - (state.lastSlowTickLog || 0) > 3000) {
+          state.lastSlowTickLog = performance.now();
+          logNav(`性能：面板刷新耗时 ${dt.toFixed(1)}ms`);
+        }
+      }
     }, 300);
   }
 
@@ -5390,9 +5447,14 @@
       diag: {
         frameMs: +dg.frameMs.toFixed(2), frameMax: +dg.frameMax.toFixed(2),
         steerMs: +dg.steerMs.toFixed(3), steerMax: +dg.steerMax.toFixed(3),
+        modalMs: +dg.modalMs.toFixed(2), modalMax: +dg.modalMax.toFixed(2),
+        tickMs: +dg.tickMs.toFixed(2), tickMax: +dg.tickMax.toFixed(2),
+        longTasks: dg.longTaskN, longTaskMax: +dg.longTaskMax.toFixed(1),
         fps: dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : null,
-        astar: { calls: ns.astarCalls, ms: +ns.astarMs.toFixed(2), fails: ns.astarFails },
+        astar: { calls: ns.astarCalls, ms: +ns.astarMs.toFixed(2), fails: ns.astarFails, maxMs: +ns.astarMaxMs.toFixed(2) },
+        errors: state.errCount,
       },
+      errors: { count: state.errCount, last: state.lastErr },
       hooks: window.__pbHooks || null,
       player: r ? safe(() => ({
         x: +r.player.pos.x.toFixed(2), z: +r.player.pos.z.toFixed(2),
@@ -5430,6 +5492,7 @@
   }
   function stop() {                              // 停掉这个版本：清定时器、热键、面板（热更新用）
     timers.forEach(clearInterval); keyHandlers.forEach((h) => removeEventListener('keydown', h, true));
+    try { longTaskObs?.disconnect(); } catch {}
     if (state.restartTimer) clearTimeout(state.restartTimer);
     document.getElementById('pb-bot')?.remove();
     document.getElementById('pb-logwin')?.remove();

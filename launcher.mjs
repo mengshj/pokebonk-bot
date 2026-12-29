@@ -208,7 +208,7 @@ async function main() {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(obj));
   };
-  let debugSrv = null;
+  let debugSrv = null, injectId = null;
   function startDebugServer() {
     if (debugSrv) return;
     debugSrv = createServer(async (req, res) => {
@@ -226,6 +226,19 @@ async function main() {
           const raw = req.method === 'POST' ? await readBody(req) : (u.searchParams.get('on') || '');
           const on = /^(1|true|on|yes)$/i.test(raw.trim());
           sendJson(res, 200, await evalJson(`window.__pbBot&&window.__pbBot.setTrace?JSON.stringify({devTrace:window.__pbBot.setTrace(${on})}):JSON.stringify({error:'bot 尚未注入'})`));
+        } else if (u.pathname === '/api/reload') {
+          // 热重载：重新读取磁盘上的 bot.js，用页面预留的 __pbReload 流程停掉旧实例并注入新实例
+          const src = readFileSync(join(here, 'bot.js'), 'utf8');
+          await send('Runtime.evaluate', { expression: 'window.__pbReload=true' }, 5000).catch(() => {});
+          const r = await send('Runtime.evaluate', { expression: src }, 15000);
+          if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'bot.js 执行异常');
+          try {
+            if (injectId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: injectId });
+            const added = await send('Page.addScriptToEvaluateOnNewDocument', { source: src });
+            injectId = added?.identifier || injectId;
+          } catch {}
+          console.log(`已热重载 bot.js（${src.length} 字节）`);
+          sendJson(res, 200, { ok: true, bytes: src.length });
         } else if (u.pathname === '/api/stream') {
           const ms = Math.max(200, Math.min(5000, Math.floor(+u.searchParams.get('interval') || 1000)));
           res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
@@ -242,14 +255,14 @@ async function main() {
           tick();
           res.on('close', () => { closed = true; clearInterval(timer); });
         } else {
-          sendJson(res, 404, { error: '可用接口：/api/status /api/logs /api/eval /api/trace /api/stream' });
+          sendJson(res, 404, { error: '可用接口：/api/status /api/logs /api/eval /api/trace /api/reload /api/stream' });
         }
       } catch (e) {
         try { if (!res.headersSent) sendJson(res, 500, { error: String(e?.message || e) }); else res.end(); } catch {}
       }
     });
     debugSrv.on('error', (e) => console.log(`调试接口启动失败（127.0.0.1:${DEBUG_PORT}）：${e.message}`));
-    debugSrv.listen(DEBUG_PORT, '127.0.0.1', () => console.log(`调试接口：http://127.0.0.1:${DEBUG_PORT}（node debug.mjs status|watch|logs|eval|trace|dump）`));
+    debugSrv.listen(DEBUG_PORT, '127.0.0.1', () => console.log(`调试接口：http://127.0.0.1:${DEBUG_PORT}（node debug.mjs status|watch|logs|eval|trace|reload|record|dump）`));
   }
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data);
@@ -285,7 +298,8 @@ async function main() {
   await new Promise((r) => (ws.onopen = r));
 
   await send('Page.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: BOT });
+  const inj = await send('Page.addScriptToEvaluateOnNewDocument', { source: BOT });
+  injectId = inj?.identifier || null;
   await send('Runtime.evaluate', { expression: BOT });
   await send('Debugger.enable');
   startDebugServer();

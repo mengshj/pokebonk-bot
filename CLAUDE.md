@@ -44,10 +44,12 @@ node debug.mjs watch 1000              # 每秒刷新
 node debug.mjs trace on                # 开启 steer 候选记录（之后 status 显示候选最终代价）
 node debug.mjs logs nav -f             # 跟踪日志
 node debug.mjs eval "__pbBot.state"    # 在页面上下文执行表达式
+node debug.mjs reload                  # 热重载 bot.js（改完无需重启游戏/启动器）
+node debug.mjs record 30 1000          # 采样 30 秒状态+日志到 debug-record-*.json
 node debug.mjs dump                    # 导出状态+日志到 debug-<时间>.json（gitignore）
 ```
 
-页面侧对应 `window.__pbBot.debug()` / `window.__pbBot.setTrace(bool)`；launcher 提供 `/api/status`、`/api/logs`、`/api/eval`、`/api/trace`、`/api/stream`（SSE）。调试快照只保存最新帧（`devTrace` 默认关闭，无额外热路径开销）。
+页面侧对应 `window.__pbBot.debug()` / `window.__pbBot.setTrace(bool)`；launcher 提供 `/api/status`、`/api/logs`、`/api/eval`、`/api/trace`、`/api/reload`、`/api/stream`（SSE）。诊断字段包含弹窗/面板刷新耗时、单次 A* 最大耗时、longtask、异常计数与最近堆栈。调试快照只保存最新帧（`devTrace` 默认关闭，无额外热路径开销）。
 
 ## 桌面注入线架构（launcher.mjs + bot.js）
 

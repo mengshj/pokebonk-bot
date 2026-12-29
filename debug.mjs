@@ -6,6 +6,8 @@
 //   node debug.mjs steer                  只看最近一次目标选择（候选/最佳/路径）
 //   node debug.mjs logs [main|nav|all] [n] [-f]   查看日志；-f 持续跟踪新日志
 //   node debug.mjs eval "<表达式>"         在游戏页面执行 JS 表达式（可访问 window.__pbBot）
+//   node debug.mjs reload                 热重载 bot.js（改完 bot.js 不用重启游戏/启动器）
+//   node debug.mjs record [秒] [间隔ms] [file]    定时采样状态+日志写入 JSON 文件
 //   node debug.mjs dump [file]            把状态+日志保存为 JSON 文件（默认 debug-<时间>.json）
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -35,7 +37,9 @@ function fmtStatus(d) {
   const b = d.bot || {}, dg = d.diag || {}, r = d.run, p = d.player, en = d.enemies, nv = d.nav || {}, hk = d.hooks;
   const L = [];
   L.push(`[${new Date().toLocaleTimeString()}] ${b.enabled ? (b.allowed ? '运行中' : '暂停') : '总开关关闭'} · ${b.reason || '-'} · 目标：${b.target || '-'} · 距上帧：${b.lastFrameAgeMs ?? '-'}ms${b.devTrace ? ' · Trace开' : ''}`);
-  L.push(`诊断：${dg.fps ?? '-'} FPS（${dg.frameMs ?? 0}ms / 峰 ${dg.frameMax ?? 0}）· steer ${dg.steerMs ?? 0}ms / 峰 ${dg.steerMax ?? 0} · A* ${dg.astar?.calls ?? 0}次 ${dg.astar?.ms ?? 0}ms 失败 ${dg.astar?.fails ?? 0}${hk ? ` · 挂钩 ${Object.values(hk).filter(Boolean).length}/${Object.keys(hk).length}` : ''}`);
+  L.push(`诊断：${dg.fps ?? '-'} FPS（${dg.frameMs ?? 0}ms / 峰 ${dg.frameMax ?? 0}）· steer ${dg.steerMs ?? 0}ms / 峰 ${dg.steerMax ?? 0} · A* ${dg.astar?.calls ?? 0}次 ${dg.astar?.ms ?? 0}ms 失败 ${dg.astar?.fails ?? 0} 单次峰 ${dg.astar?.maxMs ?? 0}ms${hk ? ` · 挂钩 ${Object.values(hk).filter(Boolean).length}/${Object.keys(hk).length}` : ''}`);
+  L.push(`开销：弹窗 ${dg.modalMs ?? 0}ms / 峰 ${dg.modalMax ?? 0} · 面板 ${dg.tickMs ?? 0}ms / 峰 ${dg.tickMax ?? 0} · 长任务 ${dg.longTasks ?? 0} / 峰 ${dg.longTaskMax ?? 0}ms · 异常 ${d.errors?.count ?? dg.errors ?? 0}`);
+  if (d.errors?.last) L.push(`最近异常：${d.errors.last.where} @ ${new Date(d.errors.last.at).toLocaleTimeString()} · ${String(d.errors.last.msg || '').split('\n')[0].slice(0, 160)}`);
   if (r) L.push(`对局：${r.mode} ${r.state} · 区域 ${r.stage} · 时间 ${r.stageTime}s / ${r.time}s · Lv${p?.level ?? '-'} · HP ${p?.hp ?? '-'}/${p?.maxHp ?? '-'} · 金 ${r.gold} · 击杀 ${r.kills ?? '-'} · Boss ${r.bossAlive ? '在场' : '无'}`);
   else L.push('对局：未开始 / 不在对局');
   if (p) {
@@ -121,6 +125,49 @@ async function main() {
     const r = await api('/api/eval', { method: 'POST', body: code });
     if (r && r.ok) console.log(typeof r.value === 'string' ? r.value : JSON.stringify(r.value, null, 2));
     else { console.error(r?.error || '执行失败'); process.exitCode = 1; }
+  } else if (cmd === 'reload') {
+    const r = await api('/api/reload', { method: 'POST' });
+    console.log(`已热重载 bot.js（${r.bytes} 字节）`);
+  } else if (cmd === 'record') {
+    const nums = args.filter((a) => /^\d+$/.test(a)).map(Number);
+    const dur = Math.max(1, nums[0] || 10);                 // 采样秒数（默认 10）
+    const interval = Math.max(200, nums[1] || 1000);        // 采样间隔（默认 1000ms）
+    const fileArg = args.find((a) => /\.json$/i.test(a));
+    const file = resolve(fileArg || `debug-record-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    const samples = [], logEvents = [];
+    const seen = { main: null, nav: null };
+    const endAt = Date.now() + dur * 1000;
+    const startedAt = new Date().toISOString();
+    let n = 0;
+    while (Date.now() < endAt) {
+      try {
+        const [status, logs] = await Promise.all([apiStatus(), apiLogs(80)]);
+        const at = new Date().toISOString();
+        samples.push({ at, status });
+        for (const k of ['main', 'nav']) {
+          const list = logs[k] || [];
+          if (seen[k] === null) { seen[k] = list[0] || ''; continue; }
+          if (!list.length) continue;
+          const idx = list.indexOf(seen[k]);
+          if (idx < 0) {
+            logEvents.push({ at, tab: k, lines: list.slice().reverse() });
+            seen[k] = list[0];
+          } else if (idx > 0) {
+            logEvents.push({ at, tab: k, lines: list.slice(0, idx).reverse() });
+            seen[k] = list[0];
+          }
+        }
+        n++;
+        if (process.stdout.isTTY) process.stdout.write(`\r记录中 ${n} 条状态…`);
+      } catch (e) {
+        console.error('\n采样失败：' + e.message);
+      }
+      const left = endAt - Date.now();
+      if (left > 0) await sleep(Math.min(interval, left));
+    }
+    if (process.stdout.isTTY) process.stdout.write('\n');
+    writeFileSync(file, JSON.stringify({ startedAt, durationSec: dur, intervalMs: interval, samples, logEvents }, null, 2));
+    console.log(`已保存 ${samples.length} 条状态、${logEvents.length} 组日志事件：${file}`);
   } else if (cmd === 'dump') {
     const d = await apiStatus();
     const l = await apiLogs(80);
@@ -128,7 +175,7 @@ async function main() {
     writeFileSync(file, JSON.stringify({ status: d, logs: l }, null, 2));
     console.log('已保存：' + file);
   } else {
-    console.log('用法：node debug.mjs <status|watch [ms]|trace on|off|steer|logs [main|nav|all] [n] [-f]|eval "<js>"|dump [file]>');
+    console.log('用法：node debug.mjs <status|watch [ms]|trace on|off|steer|logs [main|nav|all] [n] [-f]|eval "<js>"|reload|record [s] [ms] [file]|dump [file]>');
     process.exitCode = 1;
   }
 }
