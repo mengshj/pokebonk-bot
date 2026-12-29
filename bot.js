@@ -192,8 +192,10 @@
     holdSpace: false,          // 脚本是不是正按着空格（滑翔用），只松开自己按的
     log: [],                   // 面板底部的最近动作记录
     navLog: [],                // 寻路 / 卡墙绕路日志（独立日志面板的「寻路日志」页签）
+    diag: { frameMs: 0, frameMax: 0, steerMs: 0, steerMax: 0, lastAt: 0, maxAt: 0 }, // 运行诊断：帧间隔/steer 耗时（面板显示）
   };
-  const pushLog = (arr, msg) => { arr.unshift(new Date().toLocaleTimeString() + ' ' + msg); arr.length = Math.min(arr.length, 80); }; // 记一条日志，保留最近 80 条
+  let logRev = 0;              // 日志版本号：面板只在有新日志时重绘日志框，否则每次定时器都 join 80 行很浪费
+  const pushLog = (arr, msg) => { logRev++; arr.unshift(new Date().toLocaleTimeString() + ' ' + msg); arr.length = Math.min(arr.length, 80); }; // 记一条日志，保留最近 80 条
   const log = (msg) => pushLog(state.log, msg);       // 普通动作日志（主面板显示前 6 条，独立日志面板「游戏日志」显示全部）
   const logNav = (msg) => pushLog(state.navLog, msg); // 寻路日志（独立日志面板「寻路日志」页签）
 
@@ -578,6 +580,14 @@
     let lastBanLog = 0, lastDetourLog = 0, lastBlockLog = 0, lastDirectLog = 0;
     let lastTargetLog = { key: '', label: '', at: 0 }; // 目标选择决策日志：只在目标变化时记，节流防刷屏
     let lastObs = { x: 0, z: 0, at: 0, cmdX: 0, cmdZ: 0, turn: false };
+    // 2026-12-30 性能：A* 统计 + 单帧预算。一帧内最多花 FRAME_BUDGET_MS 跑 A*，超预算的查询按未知（null）处理，
+    // 让候选退回首帧评分/直线走位，下一帧再算，避免瞬间多目标同时寻路卡住游戏帧。
+    let astarCalls = 0, astarMs = 0, astarFails = 0, budgetAt = 0, budgetUsed = 0;
+    const FRAME_BUDGET_MS = 4;
+    function overBudget(now) {
+      if (now - budgetAt > 16) { budgetAt = now; budgetUsed = 0; }
+      return budgetUsed >= FRAME_BUDGET_MS;
+    }
 
     function reset(run) {
       blocked.clear(); banned.clear(); cache.clear(); path = null; failAt = 0; failKey = ''; version++;
@@ -681,7 +691,7 @@
       return [cx, cz];
     }
     // A*（8 邻域、Octile 启发、禁止斜穿墙角、限制扩展数）
-    function astar(sx, sz, tx, tz, maxExpand) {
+    function astarRaw(sx, sz, tx, tz, maxExpand) {
       const [scx, scz] = nearestFree(...cellOf(sx, sz));
       const [rcx, rcz] = cellOf(tx, tz);
       if (lim && (Math.abs(tx) > lim || Math.abs(tz) > lim)) return { fail: 'nopath' };
@@ -763,6 +773,17 @@
       cells.reverse();
       return { cells };
     }
+    function astar(sx, sz, tx, tz, maxExpand) {   // 包装：统计调用次数/耗时/失败，并累加单帧预算消耗
+      const t0 = performance.now();
+      astarCalls++;
+      let res;
+      try { res = astarRaw(sx, sz, tx, tz, maxExpand); } finally {
+        const dt = performance.now() - t0;
+        astarMs += dt; budgetUsed += dt;
+      }
+      if (!res.cells) astarFails++;
+      return res;
+    }
     function smooth(x, z, tx, tz, cells) {
       const pts = [[x, z], ...cells.slice(1).map(([cx, cz]) => center(cx, cz))];
       if (pts.length > 1) pts[pts.length - 1] = [tx, tz];
@@ -806,6 +827,7 @@
       const ck = key(...cellOf(x, z)) + '>' + key(...cellOf(tx, tz));
       const c = cache.get(ck);
       if (c && c.ver === version && now - c.at < 600) return c.len;
+      if (overBudget(now)) return null;           // 本帧寻路预算用完：按未知处理，保留基础分，下一帧再算
       const res = astar(x, z, tx, tz, BUDGET_EXPAND);
       let len;
       if (res.cells) len = lenOf(x, z, tx, tz, res.cells);
@@ -830,6 +852,7 @@
       const p = path;
       const movedT = !!p && (Math.abs(p.tx - tx) > 1.5 || Math.abs(p.tz - tz) > 1.5);
       if (force || !p || (movedT && now - p.at > 250) || p.ver !== version || now - p.at > 450) {
+        if (overBudget(now)) return null;         // 本帧预算用完：先按直线走，下一帧再规划
         const res = astar(x, z, tx, tz, MAX_EXPAND);
         if (!res.cells) {
           path = null; failAt = now; failKey = tk;
@@ -876,11 +899,18 @@
       lastTargetLog = { key: k, label: nm, at: now };
       logNav(`决策：选中目标「${nm}」${detail ? '（' + detail + '）' : ''}`);
     }
-    return { reset, observe, blockedAt, noteBlocked, clearAround, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision };
+    return { reset, observe, blockedAt, noteBlocked, clearAround, isBlockedCell, pathLen, routeDir, avoidBlocked, isBanned, ban, decision,
+      stats: () => ({ astarCalls, astarMs, astarFails }) };
   })();
 
   // ==================== 自动走位（收集 + 躲怪） ====================
   let wander = Math.random() * Math.PI * 2;      // 附近没东西时随机游走的方向（弧度），初始随机
+  // 2026-12-30 性能：steer() 每帧复用的临时集合，避免每帧重新分配数组/Map 产生 GC 抖动
+  const foes = [];                               // 附近敌人坐标（给目标算“周围有多少怪”用）
+  const hunts = [];                              // 值得主动去打的宝可梦：[下标, 权重, 名称, 保持距离]
+  const topCands = [], candCount = new Map();    // 候选目标池（按 baseCost（基础代价）升序保留前 10）
+  const foeGrid = new Map();                     // 怪群空间网格（5m 一格），crowd / crowdBox 查询用
+  const FOE_GRID = 5;
   function banAltar(o, why) {                   // 祭坛充失败：2 分钟内不再去这个祭坛
     state.altarBan.set(o, performance.now() + 120000); state.altar = null; log(`放弃祭坛（${why}），先不管它`);
   }
@@ -920,6 +950,7 @@
     const p = run.player?.pos;                   // 玩家位置（地面是 x-z 平面）
     const en = run.enemies;                      // 敌人池：一组按下标对齐的数组（x[i]、z[i]、alive[i]…）
     if (!p || !en) return null;                  // 还没加载好就不动
+    foes.length = 0; hunts.length = 0;           // 复用上一帧的数组
     const exp = run.expedition;                  // 大探险 / 探险模式状态（mode='expedition'），普通局为 null
     const expLeaving = !!(exp && (exp.out || (exp.lifting || 0) > 0)); // 正在撤离/起飞升空阶段
     if (expLeaving) return null;                 // 已开始撤离/起飞：原地不动，等结算
@@ -971,8 +1002,6 @@
     let rx = 0, rz = 0, danger = 0, close = 0;   // rx/rz：躲避推力；danger：危险程度；close：贴身敌人数
     let nearD = Infinity, nx = 0, nz = 0;        // 最近敌人的距离，以及指向它的方向
     const R = 10;                                // 10 米内的敌人会产生躲避推力
-    const foes = [];                             // 附近敌人坐标（给目标算“周围有多少怪”用）
-    const hunts = [];                            // 值得主动去打的宝可梦：[下标, 权重, 名称, 保持距离]
     const expThief = exp?.ext?.thief || null;    // 大探险小偷 Meowth：偷走物品后优先追回
     for (let i = 0; i < en.n; i++) {             // 遍历敌人池
       if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue; // 跳过：空槽、正在死亡、被魅惑（友方）的
@@ -1006,10 +1035,38 @@
       }
     }
     info.danger = danger; info.close = close;
+    // 怪群空间网格（5m 一格）：crowd/crowdBox 只查周围格子，避免每个候选目标都扫一遍全部敌人
+    foeGrid.clear();
+    for (let j = 0; j < foes.length; j += 2) {
+      const gk = Math.floor(foes[j] / FOE_GRID) * 65536 + Math.floor(foes[j + 1] / FOE_GRID);
+      let arr = foeGrid.get(gk);
+      if (!arr) { arr = []; foeGrid.set(gk, arr); }
+      arr.push(foes[j], foes[j + 1]);
+    }
+    const crowd = (x, z) => {                    // 某点 5 米内有几只怪
+      let c = 0;
+      const gx = Math.floor(x / FOE_GRID), gz = Math.floor(z / FOE_GRID);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        const arr = foeGrid.get((gx + dx) * 65536 + (gz + dz));
+        if (!arr) continue;
+        for (let j = 0; j < arr.length; j += 2) if (Math.hypot(arr[j] - x, arr[j + 1] - z) < 5) c++;
+      }
+      return c;
+    };
+    const crowdBox = (x, z, r) => {              // 以 (x,z) 为中心、边长 2r 的方形内几只怪（大招冲怪群用）
+      let c = 0;
+      const gx0 = Math.floor((x - r) / FOE_GRID), gx1 = Math.floor((x + r) / FOE_GRID);
+      const gz0 = Math.floor((z - r) / FOE_GRID), gz1 = Math.floor((z + r) / FOE_GRID);
+      for (let gx = gx0; gx <= gx1; gx++) for (let gz = gz0; gz <= gz1; gz++) {
+        const arr = foeGrid.get(gx * 65536 + gz);
+        if (!arr) continue;
+        for (let j = 0; j < arr.length; j += 2) if (Math.abs(arr[j] - x) < r && Math.abs(arr[j + 1] - z) < r) c++;
+      }
+      return c;
+    };
     const hp = run.player.hp / run.player.maxHp;
     const lowHp = hp < 0.35;                     // 残血
     const hurt = hp < 0.45;                      // 受伤了：打法保守一点（离怪远些、不进怪堆捡东西）
-    const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // 某点 5 米内有几只怪
 
     // ---- 刚召唤完首领：首领会出现在召唤点，4 秒内直接往反方向跑开 ----
     if (state.escapeFrom && performance.now() < state.escapeFrom.until) {
@@ -1158,8 +1215,7 @@
       let bx = 0, bz = 0, bc = 0;                // 找 30 米内“周围 8 米怪最多”的那只怪的位置
       for (let a = 0; a < foes.length; a += 2) {
         if (Math.hypot(foes[a] - p.x, foes[a + 1] - p.z) > 30) continue;
-        let c = 0;
-        for (let j = 0; j < foes.length; j += 2) if (Math.abs(foes[j] - foes[a]) < 8 && Math.abs(foes[j + 1] - foes[a + 1]) < 8) c++;
+        const c = crowdBox(foes[a], foes[a + 1], 8);
         if (c > bc) { bc = c; bx = foes[a]; bz = foes[a + 1]; }
       }
       if (bc >= Math.max(5, Math.min(cfg.ultMin, 15))) {       // 那里的怪够多才冲
@@ -1211,7 +1267,7 @@
     let best = null, bestCost = Infinity, bestReason = '';
     const prevT = state.curTarget;               // 上一帧选中的目标
     const selNow = performance.now();
-    const topCands = [], candCount = new Map();
+    topCands.length = 0; candCount.clear();
     const TOPCAND_N = 10, LABEL_CAP = 4;          // 候选池上限 10，同类目标最多 4 个（避免大量金币/经验球把互动物/战斗目标挤出候选）
     const consider = (x, z, w, label, stay, keep, crowdK = 0.6, maxD = 110, next = 0) => { // keep = 要打的目标保持的距离（风筝）；crowdK = 附近有怪时降权多少；next = 到下一站的距离
       if (!(w > 0)) return;
@@ -1229,9 +1285,12 @@
       const cnt = candCount.get(lbl) || 0;
       if (cnt >= LABEL_CAP) return;
       if (topCands.length >= TOPCAND_N && baseCost >= topCands[topCands.length - 1].baseCost) return;
-      topCands.push({ x, z, d, w, label, stay, keep, next, mul, baseCost });
+      // 插入排序（最多 10 项）：原先每来一个候选就 sort 一次
+      const cand = { x, z, d, w, label, stay, keep, next, mul, baseCost };
+      let at = topCands.length;
+      while (at > 0 && topCands[at - 1].baseCost > baseCost) at--;
+      topCands.splice(at, 0, cand);
       candCount.set(lbl, cnt + 1);
-      topCands.sort((a, b) => a.baseCost - b.baseCost);
       if (topCands.length > TOPCAND_N) {
         const out = topCands.pop();
         const ol = out.label || '';
@@ -1598,6 +1657,17 @@
       const now = performance.now();
       if (!cfg.enabled) return;                  // 2026-12-05 F8 总开关：关 → 整个 bot 挂起（frame 早退，只留面板和热键）
       state.lastFrame = now;                     // 面板用它判断“是否在对局中”
+      // 运行诊断：帧间隔/steer 耗时滑动平均 + 1 秒窗口峰值（面板显示，优化前后对比用）
+      const dg = state.diag;
+      if (now - dg.maxAt > 1000) { dg.maxAt = now; dg.frameMax = 0; dg.steerMax = 0; }
+      if (dg.lastAt) {
+        const gap = now - dg.lastAt;
+        if (gap > 0 && gap < 500) {
+          dg.frameMs = dg.frameMs ? dg.frameMs * 0.92 + gap * 0.08 : gap;
+          if (gap > dg.frameMax) dg.frameMax = gap;
+        }
+      }
+      dg.lastAt = now;
       if (state.run !== run) {                   // 新的一局
         state.run = run;                         // 记下当前对局（自动下一局、面板用）
         state.billSkipSig = null;                // 2026-12-04：融合机签名跨局清零，否则新局能融合的招式被上一局的 MissingNo. 签名永久跳过
@@ -1617,7 +1687,11 @@
       if (run.state !== 'play' || run.player?.dead) return;  // 暂停/死亡中不操作
 
       const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false };
+      const steerAt = performance.now();
       let dir = steer(run, input, info);         // 算方向，同时统计周围情况（自动走位关了也要统计，终极技要用）
+      const steerDt = performance.now() - steerAt;
+      dg.steerMs = dg.steerMs ? dg.steerMs * 0.92 + steerDt * 0.08 : steerDt;
+      if (steerDt > dg.steerMax) dg.steerMax = steerDt;
 
       // --- 裂隙自动化（2026-12-19 适配大地图裂隙场：use→撕裂口 entrance→走近按 E→弃牌卡→openOnMap→startField 当场开场）---
       // 机制（build mxtfzndz buildplan.js 源码实证）：
@@ -2350,14 +2424,23 @@
   function expHubVisible() {
     try { return !!document.querySelector('.screen.exb, .exb-frame, .exb-nav, .exb-body'); } catch { return false; }
   }
+  // 2026-12-30 性能：多个 expHub tick 共用同一份可见性检查结果（同一 now 只在第一次读 getClientRects）。
+  // 读布局在游戏每帧改 DOM 时可能触发同步回流，普通局每 300ms 原本要读 8 次。
+  let expHubVisCache = { at: -1, el: null };
+  function expHubCheck(now) {
+    if (expHubVisCache.at !== now) {
+      const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
+      expHubVisCache = { at: now, el: hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null };
+    }
+    return expHubVisCache.el;
+  }
   function expHubRepairEquippedTick(now) {
     const reset = () => {
       state.expRepairEqStep = 'idle'; state.expRepairEqAt = 0; state.expRepairEqStartAt = 0; state.expRepairEqSlot = '';
       state.expRepairEqName = ''; state.expRepairEqCost = 0; state.expRepairEqTries = 0; state.expRepairEqDone = 0; state.expRepairEqTried = [];
       state.expRepairIdle = false;
     };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expRepairEqStep !== 'idle' || state.expRepairIdle || state.expRepairEqStartAt) reset(); else state.expRepairIdle = false; return; }
     if (!cfg.enabled || !cfg.expRepair) { if (state.expRepairEqStep !== 'idle' || state.expRepairIdle || state.expRepairEqStartAt) reset(); state.expRepairIdle = false; return; }
     if (state.expRepairIdle) return;
@@ -2480,8 +2563,7 @@
   }
   function expHubRepairTick(now) {
     const reset = () => { state.expRepairStep = 'idle'; state.expRepairAt = 0; state.expRepairCost = 0; state.expRepairStartAt = 0; state.expRepairIdle = false; };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expRepairStep !== 'idle' || state.expRepairIdle || state.expRepairStartAt || state.expRepairMode) reset(); state.expRepairIdle = false; state.expRepairMode = ''; return; }
     if (!cfg.enabled || !cfg.expRepair) { if (state.expRepairStep !== 'idle' || state.expRepairIdle || state.expRepairStartAt || state.expRepairMode) reset(); state.expRepairIdle = false; state.expRepairMode = ''; return; }
     const scope = (cfg.expRepairScope || 'equipped') === 'all' ? 'all' : 'equipped';
@@ -2564,8 +2646,7 @@
   //   - 否则点 .ex-go（非 .off）进入山谷；不可用时回退采集者按钮。
   function expHubNextTick(now) {
     const reset = () => { state.expNextStep = 'idle'; state.expNextAt = 0; state.expNextStableAt = 0; state.expNextScav = false; state.expNextMapTries = 0; };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expNextStep !== 'idle') reset(); state.expNextStableAt = 0; return; }
     if (!cfg.enabled || !cfg.autoRestart) { if (state.expNextStep !== 'idle') reset(); return; }
     if ((cfg.expRepair && !state.expRepairIdle) || (cfg.expRefuge && !state.expRefugeIdle) ||
@@ -2664,8 +2745,7 @@
       state.expRefugeStep = 'idle'; state.expRefugeAt = 0; state.expRefugeStartAt = 0;
       state.expRefugeIdx = -1; state.expRefugeOldLv = 0; state.expRefugePending = null; state.expRefugeCount = 0;
     };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expRefugeStep !== 'idle' || state.expRefugeIdle || state.expRefugeStartAt) reset(); state.expRefugeIdle = false; return; }
     if (!cfg.enabled || !cfg.expRefuge) { if (state.expRefugeStep !== 'idle') reset(); state.expRefugeIdle = false; return; }
     if (state.expRefugeIdle) return;
@@ -2760,8 +2840,7 @@
   // 足够则点击一次扩容（每基地会话最多一次），等待 b 的 slots 增加后记录日志。
   function expHubExpandTick(now) {
     const reset = () => { state.expExpandStep = 'idle'; state.expExpandAt = 0; state.expExpandStartAt = 0; state.expExpandOldSlots = 0; state.expExpandCost = 0; };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expExpandStep !== 'idle' || state.expExpandIdle || state.expExpandStartAt) reset(); state.expExpandIdle = false; return; }
     if (!cfg.enabled || !cfg.expExpand) { if (state.expExpandStep !== 'idle') reset(); state.expExpandIdle = false; return; }
     if (state.expExpandIdle) return;
@@ -3045,8 +3124,7 @@
       state.expEquipCand = null; state.expEquipCur = null; state.expEquipPlan = null; state.expEquipApplied = null;
       state.expEquipTries = 0; state.expEquipStartAt = 0;
     };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expEquipStep !== 'idle' || state.expEquipIdle || state.expEquipStartAt) reset(); state.expEquipIdle = false; return; }
     if (!cfg.enabled || !cfg.expEquip) { if (state.expEquipStep !== 'idle') reset(); state.expEquipIdle = false; return; }
     if (state.expEquipIdle) return;
@@ -3340,8 +3418,7 @@
       state.expOverflowStep = 'idle'; state.expOverflowAt = 0; state.expOverflowStartAt = 0;
       state.expOverflowNeed = 1; state.expOverflowPicked = []; state.expOverflowSeal = false;
     };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expOverflowStep !== 'idle' || state.expOverflowIdle || state.expOverflowStartAt) reset(); state.expOverflowIdle = false; return; }
     if (!cfg.enabled || !cfg.expSell || !cfg.expOverflowSell) { if (state.expOverflowStep !== 'idle') reset(); state.expOverflowIdle = false; return; }
     if (state.expOverflowIdle) return;
@@ -3515,8 +3592,7 @@
       state.expOverflowPackDone = 0; state.expOverflowPackTries = 0; state.expOverflowPackOverCount = 0;
       state.expOverflowPackToPocket = false; state.expOverflowPackName = '';
     };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expOverflowPackStep !== 'idle' || state.expOverflowPackIdle || state.expOverflowPackStartAt) reset(); state.expOverflowPackIdle = false; return; }
     if (!cfg.enabled || !cfg.expOverflowPack) { if (state.expOverflowPackStep !== 'idle') reset(); state.expOverflowPackIdle = false; return; }
     if (state.expOverflowPackIdle) return;
@@ -3671,8 +3747,7 @@
   // → 清空旧选择 → 选「可出售」→ 出售 → 确认，完成后日志记录数量；不抢用户其它弹窗。
   function expHubSellTick(now) {
     const reset = () => { state.expSellStep = 'idle'; state.expSellAt = 0; state.expSellPending = 0; state.expSellCount = 0; state.expSellPrune = 0; };
-    const hubEl = document.querySelector('.exb-frame, .exb-body, .exb-nav');
-    const hub = hubEl && hubEl.getClientRects && hubEl.getClientRects().length ? hubEl : null;
+    const hub = expHubCheck(now);
     if (!hub) { if (state.expSellStep !== 'idle' || state.expSellIdle) reset(); state.expSellIdle = false; return; }
     if (!cfg.enabled || !cfg.expSell) { if (state.expSellStep !== 'idle') reset(); state.expSellIdle = false; return; }
     if (state.expSellIdle) return;
@@ -4823,6 +4898,7 @@
       <div class="st off" id="pb-st">等待对局开始…</div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
+        <div class="tg" id="pb-diag" style="color:#6f7b99;white-space:normal;line-height:1.5" title="运行诊断：帧率/帧间隔、steer 耗时、A* 寻路次数与耗时、挂钩状态（launcher 注入时显示）"></div>
         <div class="sec"><h4>统计</h4><div class="stats" id="pb-stats"></div></div>
         <div id="pb-toggles"></div>
         <details class="adv">
@@ -4926,9 +5002,12 @@
     logLockBtn.onclick = () => { cfg.logLocked = !cfg.logLocked; save(); sync(); if (cfg.logLocked && logBody) logBody.scrollTop = 0; }; // 锁定/解锁：禁止拖动缩放 + 背景完全透明
     const logTabs = [...logWin.querySelectorAll('.lwtab')];
     const tabOn = (t) => (t === 'nav' ? 'nav' : 'main');
+    let logShownRev = -1, logShownTab = '';
     const renderLog = () => {
       if (!logBody) return;
       const tab = tabOn(cfg.logTab);
+      if (logShownRev === logRev && logShownTab === tab) return; // 没有新日志/没切页签：不用 join 80 行再比较
+      logShownRev = logRev; logShownTab = tab;
       const txt = (tab === 'nav' ? state.navLog : state.log).join('\n') || (tab === 'nav' ? '（暂无寻路记录）' : '（暂无记录）');
       if (logBody.textContent !== txt) {
         logBody.textContent = txt;
@@ -5211,6 +5290,7 @@
     addEventListener('keydown', onKey8, true); keyHandlers.push(onKey8);
 
     // 每 0.3 秒刷新状态栏、当前目标、统计和记录
+    let lastStatsHtml = '';
     every(() => {
       const st = $('pb-st'), run = state.run;
       // 游戏开着弹窗（选道具、升级、商店）或暂停时不会调用每帧函数，所以不能只看“最近有没有帧”：
@@ -5236,20 +5316,30 @@
         }
       } else if (run && !run.endless && !run.tower) left = fmt(Math.max(0, 600 - (run.stageTime || 0)));
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
-      $('pb-stats').innerHTML =
+      const statsHtml =
         cell('本局时间', run ? fmt(run.time || 0) : '-') + cell(expMode ? (run.expedition.openExit ? '撤离窗口' : '下次撤离') : '区域剩余', left) +
         cell('等级', run?.player?.level ?? '-') + cell('金钱', run ? Math.floor(run.gold || 0) : '-') +
         cell('击杀', run?.stats?.kills ?? '-') + cell('已刷局数', state.runsDone) + cell('累计击杀', state.totalKills);
+      if (statsHtml !== lastStatsHtml) { lastStatsHtml = statsHtml; $('pb-stats').innerHTML = statsHtml; } // 值没变不重建 DOM
       $('pb-log').textContent = state.log.slice(0, 6).join('\n');
       if (logBody) renderLog();
-      try { expHubRepairTick(performance.now()); } catch {}
-      try { expHubRefugeTick(performance.now()); } catch {}
-      try { expHubEquipTick(performance.now()); } catch {}
-      try { expHubSellTick(performance.now()); } catch {}
-      try { expHubExpandTick(performance.now()); } catch {}
-      try { expHubOverflowSellTick(performance.now()); } catch {}
-      try { expHubOverflowPackTick(performance.now()); } catch {}
-      try { expHubNextTick(performance.now()); } catch {}
+      const dg = state.diag, ns = nav.stats();
+      const fps = dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : '-';
+      const hk = window.__pbHooks;
+      const hkTxt = hk ? ` · 挂钩 ${Object.values(hk).filter(Boolean).length}/${Object.keys(hk).length}` : '';
+      const diagTxt = `帧 ${fps} FPS（间隔 ${dg.frameMs.toFixed(1)}ms / 峰值 ${dg.frameMax.toFixed(1)}）· steer ${dg.steerMs.toFixed(2)}ms / 峰值 ${dg.steerMax.toFixed(2)} · A* ${ns.astarCalls} 次 ${ns.astarMs.toFixed(1)}ms 失败 ${ns.astarFails}${hkTxt}`;
+      const diagEl = $('pb-diag');
+      if (diagEl.textContent !== diagTxt) diagEl.textContent = diagTxt;
+      // 同一时间戳传给所有大探险 tick：它们共享一次 hub 可见性检查（见 expHubCheck）
+      const t = performance.now();
+      try { expHubRepairTick(t); } catch {}
+      try { expHubRefugeTick(t); } catch {}
+      try { expHubEquipTick(t); } catch {}
+      try { expHubSellTick(t); } catch {}
+      try { expHubExpandTick(t); } catch {}
+      try { expHubOverflowSellTick(t); } catch {}
+      try { expHubOverflowPackTick(t); } catch {}
+      try { expHubNextTick(t); } catch {}
     }, 300);
   }
 

@@ -165,10 +165,20 @@ async function main() {
 
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   let seq = 0; const pending = new Map();
-  const send = (method, params = {}) => new Promise((res, rej) => {
-    const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params }));
+  const send = (method, params = {}, timeoutMs = 10000) => new Promise((res, rej) => {
+    const id = ++seq;
+    const timer = setTimeout(() => { if (pending.delete(id)) rej(new Error(`CDP 命令超时（${timeoutMs}ms）：${method}`)); }, timeoutMs);
+    pending.set(id, {
+      res: (v) => { clearTimeout(timer); res(v); },
+      rej: (e) => { clearTimeout(timer); rej(e); },
+    });
+    try { ws.send(JSON.stringify({ id, method, params })); } catch (e) { pending.delete(id); clearTimeout(timer); rej(e); }
   });
   const done = new Set();
+  // 把挂钩状态写到页面 window.__pbHooks，bot.js 面板「运行诊断」里显示 已挂钩/总数
+  const syncHooks = () => send('Runtime.evaluate', {
+    expression: `window.__pbHooks=${JSON.stringify(Object.fromEntries(HOOKS.map((h) => [h.name, done.has(h.name)])))}`,
+  }, 3000).catch(() => {});
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id) {
@@ -196,6 +206,7 @@ async function main() {
           done.add(h.name);
         } catch (e) { console.log(`  ✗ 挂钩「${h.name}」失败：${e.message}`); }
       }
+      syncHooks();
     }
   };
   ws.onclose = () => { console.log('游戏已关闭，启动器退出。'); process.exit(0); };
@@ -206,6 +217,7 @@ async function main() {
   await send('Runtime.evaluate', { expression: BOT });
   await send('Debugger.enable');
   await sleep(4000);
+  await syncHooks();
   const missing = HOOKS.filter((h) => !done.has(h.name)).map((h) => h.name);
   if (missing.length) console.log(`注意：没找到挂钩点 ${missing.join('、')}（游戏可能更新了代码），对应功能不会生效。`);
   console.log('面板在游戏右上角。保持这个窗口开着；关掉它脚本就停止。');
