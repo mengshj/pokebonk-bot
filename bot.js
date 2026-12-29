@@ -199,6 +199,10 @@
       lastAt: 0, maxAt: 0,
     },
     errCount: 0, lastErr: null, // 异常统计：frame / 定时器 / 面板刷新捕获到的错误次数与最近一条 {at, where, msg}
+    runTrack: null,            // 当前对局收益统计（金币/击杀/等级/目标分布/A*/异常），对局结束写日志
+    runTrackIndex: 0,          // 已开始统计的对局序号
+    lastRunSummary: null,      // 最近一局统计结果
+    runSummaries: [],          // 最近 10 局统计结果（最新在前）
     devTrace: false,           // 开发调试：开启后记录最近一次 steer 候选评分/决策（window.__pbBot.setTrace(true)）
     lastInfo: null,            // 开发调试：最近一次 steer 的统计信息 { danger, close, near10, ... }
     lastDir: null,             // 开发调试：最近一次 steer 输出方向 [x, z]
@@ -4804,7 +4808,67 @@
     if (!state.wdModalSince) state.wdModalSince = now;
     else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `弹窗卡了 ${cfg.watchMin} 分钟`); }
   }
-
+  // 对局收益统计：目标名归一（去掉动态数字/括号后缀，便于按类别聚合）
+  const normTargetLabel = (s) => {
+    if (!s) return '无目标';
+    return String(s).replace(/（寻路）$/, '').replace(/\s*[（(][^）)]*[）)]\s*$/, '').replace(/\s*\d+(?:\.\d+)?%?$/, '') || '无目标';
+  };
+  function finalizeRunStats(tr, why) {
+    if (!tr || tr.reported) return;
+    tr.reported = true;
+    const r = tr.run, safe = (f, d) => { try { return f(); } catch { return d; } };
+    const endGold = safe(() => Math.floor(r.gold || 0), tr.startGold);
+    const endKills = safe(() => r.stats?.kills ?? tr.startKills, tr.startKills);
+    const endLevel = safe(() => r.player?.level ?? tr.startLevel, tr.startLevel);
+    const gameTime = safe(() => +(r.time || 0), 0);
+    const navEnd = safe(() => nav.stats(), tr.navStart);
+    const durationSec = Math.max(1, Math.round((tr.lastAt - tr.startAt) / 1000));
+    const perMin = (v) => Math.round(v * 60 / durationSec);
+    const goldDelta = endGold - tr.startGold, killDelta = endKills - tr.startKills, lvlDelta = endLevel - tr.startLevel;
+    const top = [...tr.targets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
+      .map(([label, n]) => `${label} ${Math.round(n * 100 / Math.max(1, tr.samples))}%`);
+    const summary = {
+      index: tr.index, endReason: why, durationSec, gameTime,
+      goldStart: tr.startGold, goldEnd: endGold, goldDelta,
+      killsStart: tr.startKills, killsEnd: endKills, killDelta,
+      levelStart: tr.startLevel, levelEnd: endLevel, levelDelta: lvlDelta,
+      targetSwitches: tr.switches, targetSamples: tr.samples, topTargets: top,
+      astarCalls: navEnd.astarCalls - tr.navStart.astarCalls, astarFails: navEnd.astarFails - tr.navStart.astarFails,
+      astarBudgetFails: navEnd.astarBudgetFails - tr.navStart.astarBudgetFails,
+      errors: (state.errCount || 0) - tr.errStart, at: Date.now(),
+    };
+    state.lastRunSummary = summary;
+    state.runSummaries.unshift(summary);
+    if (state.runSummaries.length > 10) state.runSummaries.length = 10;
+    const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    log(`第 ${summary.index} 局统计（${why}）：用时 ${fmt(durationSec)}（游戏 ${Math.round(gameTime)}s）· 金币 ${goldDelta >= 0 ? '+' : ''}${goldDelta}（${perMin(goldDelta)}/分）· 击杀 +${killDelta}（${perMin(killDelta)}/分）· 等级 +${lvlDelta} · 目标切换 ${tr.switches} 次${top.length ? ' · 主要目标：' + top.join(' / ') : ''} · A* ${summary.astarCalls} 次/失败 ${summary.astarFails}（预算 ${summary.astarBudgetFails}）· 异常 ${summary.errors}`);
+  }
+  function trackRunStats(run, now) {
+    let tr = state.runTrack;
+    if (tr && tr.run !== run) { finalizeRunStats(tr, '切换对局'); tr = null; state.runTrack = null; }
+    if (!run) return;
+    if (!tr) {
+      const safe = (f, d) => { try { return f(); } catch { return d; } };
+      tr = state.runTrack = {
+        run, index: ++state.runTrackIndex, startAt: now, lastAt: now,
+        startGold: safe(() => Math.floor(run.gold || 0), 0),
+        startKills: safe(() => run.stats?.kills ?? 0, 0),
+        startLevel: safe(() => run.player?.level ?? 0, 0),
+        navStart: nav.stats(), errStart: state.errCount || 0,
+        targets: new Map(), lastTarget: '', switches: 0, samples: 0, reported: false,
+      };
+    }
+    if (tr.reported) return;
+    tr.lastAt = now;
+    if (run.state === 'over' || run.__pbDisposed) { finalizeRunStats(tr, run.__pbDisposed ? '已离开对局' : '对局结束'); return; }
+    if (run.state === 'play' && now - (state.lastFrame || 0) < 1500) { // 只统计实际在玩的时间
+      const label = normTargetLabel(state.target);
+      tr.targets.set(label, (tr.targets.get(label) || 0) + 1);
+      tr.samples++;
+      if (tr.lastTarget && tr.lastTarget !== label) tr.switches++;
+      tr.lastTarget = label;
+    }
+  }
   // ==================== 定时检查：卡住的弹窗、自动下一局 ====================
   every(() => {
     try {
@@ -4815,6 +4879,7 @@
         return;
       }
       const modalAt = performance.now();
+      trackRunStats(run, now);                   // 对局收益统计（金币/击杀/等级/目标分布/寻路/异常）
       handleModal(run, now);                     // 其它弹窗：用最简单的方式处理
       const modalDt = performance.now() - modalAt;
       const dgm = state.diag;
@@ -5489,6 +5554,15 @@
       combat: state.lastInfo ? { ...state.lastInfo } : null,
       dir: state.lastDir ? [+state.lastDir[0].toFixed(3), +state.lastDir[1].toFixed(3)] : null,
       steer: state.lastSteer,
+      runStats: state.runTrack && !state.runTrack.reported ? safe(() => {
+        const tr = state.runTrack;
+        return {
+          index: tr.index, durationSec: Math.round((performance.now() - tr.startAt) / 1000),
+          samples: tr.samples, targetSwitches: tr.switches,
+          topTargets: [...tr.targets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5),
+        };
+      }, null) : null,
+      lastRunSummary: state.lastRunSummary || null,
       nav: safe(() => nav.debug(), null),
       logs: { main: state.log.slice(0, 12), nav: state.navLog.slice(0, 12) },
     };
