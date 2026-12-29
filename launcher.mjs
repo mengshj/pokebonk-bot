@@ -181,6 +181,7 @@ async function main() {
   const syncHooks = () => send('Runtime.evaluate', {
     expression: `window.__pbHooks=${JSON.stringify(Object.fromEntries(HOOKS.map((h) => [h.name, done.has(h.name)])))}`,
   }, 3000).catch(() => {});
+  const resetHooks = () => { done.clear(); syncHooks(); }; // 页面重载 / 导航：旧脚本的断点已失效，重新从 0 统计
 
   // ---------- 本地开发调试接口（仅 127.0.0.1，供 debug.mjs 使用；读取状态 / 日志 / 执行表达式 / SSE 推送）----------
   const evalJson = async (expression, timeoutMs = 5000) => {
@@ -273,6 +274,10 @@ async function main() {
       return;
     }
     if (msg.method === 'Debugger.paused') { send('Debugger.resume').catch(() => {}); return; }
+    if (msg.method === 'Page.frameNavigated') {
+      if (!msg.params?.frame?.parentId) resetHooks(); // 主框架重载
+      return;
+    }
     if (msg.method === 'Debugger.scriptParsed') {
       const { scriptId, url, length } = msg.params;
       if (!/pokebonk\.com\/.*\.js/i.test(url) || /three/i.test(url) || length > 20e6) return;

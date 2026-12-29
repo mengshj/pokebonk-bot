@@ -770,11 +770,13 @@
       push({ f: h(scx, scz), k: sk, x: scx, z: scz });
       const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
       let expand = 0, reached = false;
+      const tStart = performance.now(), CALL_BUDGET_MS = 2; // 单次 A* 时间上限：每 64 次扩展检查一次，避免单次调用卡住游戏帧
       while (heap.length) {
         const cur = pop();
         if (closed.has(cur.k)) continue;
         closed.add(cur.k);
         if (++expand > maxExpand) return { fail: 'budget' };
+        if ((expand & 63) === 0 && performance.now() - tStart > CALL_BUDGET_MS) return { fail: 'budget' };
         if (cur.k === gk) { reached = true; break; }
         const g0 = gScore.get(cur.k);
         for (const [dx, dz, cost] of dirs) {
@@ -5369,6 +5371,10 @@
 
     // 每 0.3 秒刷新状态栏、当前目标、统计和记录
     let lastStatsHtml = '';
+    const hubTicks = [                          // 大探险基地自动化统一顺序（同一时间戳共享一次 hub 可见性检查）
+      ['repair', expHubRepairTick], ['refuge', expHubRefugeTick], ['equip', expHubEquipTick], ['sell', expHubSellTick],
+      ['expand', expHubExpandTick], ['overflowSell', expHubOverflowSellTick], ['overflowPack', expHubOverflowPackTick], ['next', expHubNextTick],
+    ];
     every(() => {
       const tickStart = performance.now();
       try {
@@ -5412,14 +5418,7 @@
       if (diagEl.textContent !== diagTxt) diagEl.textContent = diagTxt;
       // 同一时间戳传给所有大探险 tick：它们共享一次 hub 可见性检查（见 expHubCheck）
       const t = performance.now();
-      try { expHubRepairTick(t); } catch {}
-      try { expHubRefugeTick(t); } catch {}
-      try { expHubEquipTick(t); } catch {}
-      try { expHubSellTick(t); } catch {}
-      try { expHubExpandTick(t); } catch {}
-      try { expHubOverflowSellTick(t); } catch {}
-      try { expHubOverflowPackTick(t); } catch {}
-      try { expHubNextTick(t); } catch {}
+      for (const [name, fn] of hubTicks) { try { fn(t); } catch (e) { noteError('expHub:' + name, e); } }
       } catch (e) { noteError('panelTick', e); }
       finally {
         const dt = performance.now() - tickStart, dgt = state.diag;
