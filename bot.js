@@ -75,6 +75,7 @@
     bossAt3: true,        // 区域剩 3 分钟时去召唤首领
     portal: true,         // 有传送门就进
     autoRestart: false,   // 对局结束后自动开始下一局
+    autoDaycare: true,    // 宝可梦培育屋：在主菜单时每 1 小时自动进入并点「全部拾取」一次
     expRepair: true,      // 大探险：回城后自动修理磨损装备
     expRepairScope: 'equipped', // 大探险修理范围：equipped 只修已穿戴 4 槽 | all 工坊「全部修理」
     expStartMode: 'auto', // 大探险自动下一局模式：auto 沿用上一局 | normal 普通山谷 | scav 采集者（不可用回退普通）
@@ -201,6 +202,8 @@
     },
     errCount: 0, lastErr: null, // 异常统计：frame / 定时器 / 面板刷新捕获到的错误次数与最近一条 {at, where, msg}
     portalSince: 0, portalSkipUntil: 0, // 传送门久未进入保护（连续强制去传送门 90s → 跳过 60s）
+    daycareStep: 'idle', daycareAt: 0, daycareClickAt: 0, daycareTries: 0, daycareReadyBefore: '', daycareBackAt: 0, daycareLogAt: 0, // 培育屋每小时自动收取状态机
+    daycare: { lastAt: 0, lastResult: '' }, // 培育屋上次收取时间（Date.now，持久化）与结果
     runTrack: null,            // 当前对局收益统计（金币/击杀/等级/目标分布/A*/异常），对局结束写日志
     runTrackIndex: 0,          // 已开始统计的对局序号
     lastRunSummary: null,      // 最近一局统计结果
@@ -211,6 +214,7 @@
     lastSteer: null,           // 开发调试：最近一次目标选择的候选/最佳快照
     traceCands: null,          // 开发调试：pickCands 计算的候选最终代价
   };
+  try { Object.assign(state.daycare, JSON.parse(localStorage.getItem('pbBot.daycare.v1') || '{}')); } catch {} // 培育屋上次收取时间（跨刷新保留）
   let logRev = 0;              // 日志版本号：面板只在有新日志时重绘日志框，否则每次定时器都 join 80 行很浪费
   const pushLog = (arr, msg) => { logRev++; arr.unshift(new Date().toLocaleTimeString() + ' ' + msg); arr.length = Math.min(arr.length, 80); }; // 记一条日志，保留最近 80 条
   const log = (msg) => pushLog(state.log, msg);       // 普通动作日志（主面板显示前 6 条，独立日志面板「游戏日志」显示全部）
@@ -4843,6 +4847,101 @@
     }
   }
 
+  // ==================== 宝可梦培育屋（主菜单 · 每小时自动全部拾取） ====================
+  // 游戏机制（daycare chunk 源码实证）：
+  //   主菜单 .mm-item.tile 的培育屋磁贴（图标 assets/ui/icons/daycare.png）→ .screen.daycare（dc3d valle）。
+  //   打开时游戏自动执行 daycareAct({op:'visit'}) 结算离线进度；底部按钮 .dc-dock-btn.main 在可领取时带
+  //   .ready（住客累计收获 Mr()>=1 或成熟田垄 K()>0），点击即「全部拾取」：op:'collect' + 有成熟作物时 op:'harvest'，
+  //   完成后 .ready 移除，<small> 变为「暂时没有」；最后点 .back-btn 返回主菜单。
+  // 自动逻辑：主菜单可见且距上次收取 ≥1 小时 → 打开培育屋 → 有 .ready 时点一次（最多重试 2 次直到 .ready 消失）
+  //   → 记录时间并持久化 localStorage['pbBot.daycare.v1'] → 返回主菜单。在自动开局之前拦截，不会抢跑。
+  const DAYCARE_KEY = 'pbBot.daycare.v1';
+  const DAYCARE_INTERVAL_MS = 3600 * 1000;
+  const saveDaycare = () => { try { localStorage.setItem(DAYCARE_KEY, JSON.stringify(state.daycare)); } catch {} };
+  const dcVisible = (el) => !!el && el.getClientRects().length > 0;
+  function daycareTick(now) {
+    if (!cfg.enabled) { if (state.daycareStep !== 'idle') state.daycareStep = 'idle'; return false; }
+    const mmScreen = [...document.querySelectorAll('.screen.mm')].find(dcVisible);
+    const dcScreen = [...document.querySelectorAll('.screen.daycare, .screen.dc3d.daycare')].find(dcVisible);
+    if (state.daycareStep === 'idle') {
+      if (!cfg.autoDaycare || !mmScreen) return false;
+      if (document.querySelector('.modal') || document.querySelector('.season-modal')) return false; // 主菜单弹窗留给其它逻辑先处理
+      if (Date.now() - (state.daycare.lastAt || 0) < DAYCARE_INTERVAL_MS) return false;
+      const tile = [...mmScreen.querySelectorAll('.mm-item')].find((el) =>
+        el.querySelector('img[src*="daycare"]') ||
+        /培育屋|育成|保育|Guarder[ií]a|Day\s*Care|Daycare/i.test((el.textContent || '') + ' ' + (el.title || '')));
+      if (!tile) {
+        state.daycare.lastAt = Date.now(); state.daycare.lastResult = '未找到入口'; saveDaycare();
+        if (now - (state.daycareLogAt || 0) > 60000) { state.daycareLogAt = now; log('培育屋：主菜单未找到入口，1 小时后再试'); }
+        return false;
+      }
+      tile.click();
+      state.daycareStep = 'opening'; state.daycareAt = now;
+      state.daycareClickAt = 0; state.daycareTries = 0; state.daycareReadyBefore = ''; state.daycareBackAt = 0;
+      return true;
+    }
+    // --- 正在进行：每一步都返回 true，阻止主菜单自动开局在同一 tick 抢点开始游戏 ---
+    if (state.daycareStep === 'opening') {
+      if (dcScreen) { state.daycareStep = 'collect'; state.daycareAt = now; return true; }
+      if (now - state.daycareAt > 6000) { log('培育屋：打开超时，稍后重试'); state.daycareStep = 'idle'; return false; }
+      return true;
+    }
+    if (state.daycareStep === 'collect') {
+      if (!dcScreen) {
+        if (mmScreen) { state.daycareStep = 'idle'; return false; }
+        if (now - state.daycareAt > 5000) state.daycareStep = 'idle';
+        return state.daycareStep !== 'idle';
+      }
+      const btn = dcScreen.querySelector('.dc-dock-btn.main') || document.querySelector('.dc-dock-btn.main');
+      if (!btn) {
+        if (now - state.daycareAt > 5000) {
+          log('培育屋：未找到「全部拾取」按钮，返回主菜单');
+          state.daycareStep = 'back'; state.daycareAt = now; state.daycareBackAt = 0;
+        }
+        return true;
+      }
+      if (!state.daycareClickAt) {
+        const small = (btn.querySelector('small')?.textContent || '').trim();
+        if (btn.classList.contains('ready')) {
+          state.daycareReadyBefore = small;
+          state.daycareClickAt = now;
+          btn.click();
+          log('培育屋：点击「全部拾取」' + (small ? `（${small}）` : ''));
+        } else {
+          // 没有可领取的东西：本次访问仍已结算离线进度，记为完成，1 小时后再来
+          state.daycare.lastAt = Date.now(); state.daycare.lastResult = '暂无可领取'; saveDaycare();
+          log('培育屋：暂无可领取' + (small ? `（${small}）` : ''));
+          state.daycareStep = 'back'; state.daycareAt = now; state.daycareBackAt = 0;
+        }
+        return true;
+      }
+      if (now - state.daycareClickAt < 400) return true;          // 等游戏刷新按钮状态
+      if (!btn.classList.contains('ready')) {
+        state.daycare.lastAt = Date.now(); state.daycare.lastResult = '已全部拾取'; saveDaycare();
+        log('培育屋：全部拾取完成' + (state.daycareReadyBefore ? `（${state.daycareReadyBefore}）` : ''));
+        state.daycareStep = 'back'; state.daycareAt = now; state.daycareBackAt = 0;
+        return true;
+      }
+      if (state.daycareTries < 2) {                               // 仍可领取（收获后又有新成熟等）→ 再点一次
+        state.daycareTries++; state.daycareClickAt = now;
+        btn.click();
+        return true;
+      }
+      state.daycare.lastAt = Date.now(); state.daycare.lastResult = '部分收取'; saveDaycare();
+      log('培育屋：全部拾取后仍显示可领取，先返回主菜单');
+      state.daycareStep = 'back'; state.daycareAt = now; state.daycareBackAt = 0;
+      return true;
+    }
+    if (state.daycareStep === 'back') {
+      if (mmScreen) { state.daycareStep = 'idle'; return false; }  // 已回主菜单，后续 tick 可正常自动开局
+      const back = dcScreen?.querySelector('.back-btn') || document.querySelector('.screen.daycare .back-btn');
+      if (back && now - (state.daycareBackAt || 0) > 600) { state.daycareBackAt = now; back.click(); }
+      if (now - state.daycareAt > 6000) { log('培育屋：返回主菜单超时'); state.daycareStep = 'idle'; }
+      return state.daycareStep !== 'idle';
+    }
+    state.daycareStep = 'idle';
+    return false;
+  }
   // ==================== 看门狗 ====================
   // 重开这一局：和暂停菜单里点“重新开始”一样（run.ui 就是游戏的 HUD）。60 秒内最多一次。
   function restartRun(run, why) {
@@ -5018,10 +5117,14 @@
       }
       watchModal(run, now);                      // 看门狗：弹窗卡太久就重开
 
+      // 宝可梦培育屋：在主菜单且距上次收取满 1 小时 → 进入并「全部拾取」，完成后自动返回主菜单；
+      // 进行中返回 true，阻止下面的主菜单自动开局在同一 tick 抢点开始游戏。
+      const daycareBusy = daycareTick(now);
+
       // 2026-12-04：主菜单自动开局。崩溃/重建后页面停在主菜单，没有 run → frame 不会被调用，
       //   state.run 一直为空。这里用独立定时器检测菜单按钮，按 开始游戏→经典模式→选初始宝可梦→出发
       //   顺序点进游戏（经典模式=自由不计排名，符合挂机刷日常）。每步 800ms 节流防连点。
-      if (cfg.enabled && !run && cfg.autoRestart && !state.restartTimer && now - (state.autoStartAt || 0) > 800 && !expHubVisible()) {
+      if (cfg.enabled && !run && cfg.autoRestart && !state.restartTimer && !daycareBusy && state.daycareStep === 'idle' && now - (state.autoStartAt || 0) > 800 && !expHubVisible()) {
         const flow = [
           ['button.mm-item.play', null],                 // 开始游戏
           ['.mh-pill', /经典模式/],                       // 经典模式（自由，不计排名）
@@ -5074,7 +5177,7 @@
     ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['autoOrb', '战斗宝珠自动使用（沉眠/石化/爆裂/治愈）'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
     ['保命', [['flee', '残血时逃跑 + 找回血']]],
     ['选择', [['autoPick', '自动选升级卡', 'F9'], ['autoStyle', '招式风格（精神利刃等）自动选第一个'], ['autoTera', '太晶水晶：主动前往交互，自动选第一个（太晶属性）'], ['autoVariant', '招式满级变体自动选第一个'], ['autoVitEvo', '维生素进化：自动接受最高评分进化（不选以后再说）'], ['autoRoute', '路线之径（守护者后）自动选第 1 个'], ['autoMerchant', '神秘商人：优先选高品质道具（传说 > 史诗）'], ['autoSlowpoke', '井边的呆呆兽：默认选第 1 个，不可选则选第 2 个'], ['autoDelibird', '信使鸟的快递：主动前往并打开礼物（宝珠/金币）'], ['autoRelic', '裂隙遗物自动选（高品质/收藏，满了换最低）'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
-    ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['expRepair', '大探险：回城后自动修理装备（默认只修已穿戴 4 槽，福币不足则跳过）'], ['expRefuge', '大探险：工坊·避难所设施自动升级（仓库/工作台/果园/电台）'], ['expExpand', '大探险：PC 格子满时自动扩容（+10 格，福币不足/达上限则跳过）'], ['expEquip', '大探险：基地自动穿戴装备（按词条战力/耐久/价值选最优填充 4 槽位，保留锁定）'], ['expSell', '大探险：基地 PC 自动售卖可出售战利品（保留材料/锁定/闪光/史诗+）'], ['expSellMats', '大探险：自动售卖时连材料一起卖'], ['expOverflowSell', '大探险：PC 满且无法扩容时自动出售低价值史诗/传说装备腾格子'], ['expOverflowPack', '大探险：PC 溢出物品自动移入背包/安全口袋（清空后才能开局）'], ['expQuickPick', '大探险：附近道具快速拾取（背包满时按价值替换低价值装备）'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
+    ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['autoDaycare', '宝可梦培育屋：每 1 小时自动进入并「全部拾取」（主菜单时执行）'], ['expRepair', '大探险：回城后自动修理装备（默认只修已穿戴 4 槽，福币不足则跳过）'], ['expRefuge', '大探险：工坊·避难所设施自动升级（仓库/工作台/果园/电台）'], ['expExpand', '大探险：PC 格子满时自动扩容（+10 格，福币不足/达上限则跳过）'], ['expEquip', '大探险：基地自动穿戴装备（按词条战力/耐久/价值选最优填充 4 槽位，保留锁定）'], ['expSell', '大探险：基地 PC 自动售卖可出售战利品（保留材料/锁定/闪光/史诗+）'], ['expSellMats', '大探险：自动售卖时连材料一起卖'], ['expOverflowSell', '大探险：PC 满且无法扩容时自动出售低价值史诗/传说装备腾格子'], ['expOverflowPack', '大探险：PC 溢出物品自动移入背包/安全口袋（清空后才能开局）'], ['expQuickPick', '大探险：附近道具快速拾取（背包满时按价值替换低价值装备）'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
   ];
   function panel() {
     if (document.getElementById('pb-bot')) return;
