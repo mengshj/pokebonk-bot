@@ -2238,6 +2238,13 @@
     if (cards[index]) { cards[index].click(); return; }
     if (tries > 0) setTimeout(() => clickCard(selector, index, tries - 1), 100);
   }
+  // 2026-12-30 性能：升级/道具/祝福的钩子打在游戏渲染函数入口，原本统一等 400ms 再点卡。
+  // 改为 setTimeout(0) 让游戏函数体先跑完，再每 20ms 轮询卡片（最多 ~500ms）出现后立即回调。
+  function whenCards(selector, fn, tries = 25) {
+    const cards = document.querySelectorAll(selector);
+    if (cards.length) { fn(cards); return; }
+    if (tries > 0) setTimeout(() => whenCards(selector, fn, tries - 1), 20);
+  }
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
   // ---- 方案（游戏里的“配置计划”）：方案里的招式 / 维生素 / 道具最优先 ----
@@ -2280,13 +2287,13 @@
         const bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run) && seen.get(o.key) >= 3);
         if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
           log(`放逐第 ${bi + 1} 张（总是出现的垃圾卡）`);
-          setTimeout(() => cb(offers[bi], 'banish'), 400);   // 游戏会马上给一组新卡，这个函数会被再调用一次
+          setTimeout(() => cb(offers[bi], 'banish'), 0);   // 等本次渲染函数体执行完再回调（游戏会马上给一组新卡，这个函数会被再调用一次）
           return;
         }
         // 重抽：三张全是垃圾卡，而且还有重抽次数 → 换一批
         if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll && offers.every((o, i) => isJunk(o, stats?.[i], run))) {
           log('三张都不好，重抽');
-          setTimeout(() => cb(null, 'reroll'), 400);
+          setTimeout(() => cb(null, 'reroll'), 0);
           return;
         }
       }
@@ -2298,13 +2305,12 @@
         else if (isFav(run, o)) bonus = 10000;        // 第二层：收藏标识的招式
         return score(o, stats?.[i], run, infos?.[i]) + bonus; // 第三层：品质（招式质量 / 稀有度 + 属性档位）
       });
-      setTimeout(() => {                          // 等卡片渲染出来再记日志：新招式名字从卡片标题读取
-        const cards = document.querySelectorAll('.cards .card.offer');
+      setTimeout(() => whenCards('.cards .card.offer', (cards) => {   // 卡片渲染好立即记日志并点击（不再固定等 400ms）
         const desc = offers.map((o, i) => offerLog(o, stats?.[i], run,
           o.kind === 'newMove' ? (cards[i]?.querySelector('h3')?.textContent || '').trim() : ''));
         log(`升级选第 ${best + 1} 张：` + desc.join(' '));
         clickCard('.cards .card.offer', best);
-      }, 400);
+      }), 0);
     } catch {}
   }
 
@@ -2357,11 +2363,11 @@
       const scores = info.map((d, i) => (itemInPlan(run, items[i]) ? 5000 : 0)
         + (d?.mods?.length ? itemScore(d, items[i]) : (d?.rarity ?? 0) * 100 + tier(d?.stats))); // 方案里的道具最优先
       const best = pickBest(scores, (s) => s);
-      setTimeout(() => {                         // 等卡片渲染后从标题读中文名再写日志
-        const name = (document.querySelectorAll('.cards button.card')[best]?.querySelector('h3')?.textContent || '').trim();
+      setTimeout(() => whenCards('.cards button.card', (cards) => { // 卡片渲染好立即选（不再固定等 400ms）
+        const name = (cards[best]?.querySelector('h3')?.textContent || '').trim();
         log(`道具选第 ${best + 1} 个${name ? `「${name}」` : ''}（评分 ${Math.round(scores[best])}）`);
         clickCard('.cards button.card', best);
-      }, 400);
+      }), 0);
     } catch {}
   }
 
@@ -3999,7 +4005,7 @@
       const stat = (o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m).find(Boolean);
       const statCn = stat ? (STAT_CN[stat] || stat) : '';
       log(`祝福选第 ${best + 1} 个：${statCn || (o?.label || '祝福')}${o?.rarity ? '★' + o.rarity : ''}（评分 ${Math.round(blessScore(o))}）`);
-      setTimeout(() => clickCard('.cards button.card', best), 400);
+      setTimeout(() => whenCards('.cards button.card', () => clickCard('.cards button.card', best)), 0);
     } catch {}
   }
 
@@ -4824,6 +4830,26 @@
     if (!s) return '无目标';
     return String(s).replace(/（寻路）$/, '').replace(/\s*[（(][^）)]*[）)]\s*$/, '').replace(/\s*\d+(?:\.\d+)?%?$/, '') || '无目标';
   };
+  // 非游玩时间归因：按弹窗类型 / 对局状态分类（用于定位 duration - gameTime 的 ~17% 等待）
+  function classifyIdle(run) {
+    const m = typeof document !== 'undefined' ? document.querySelector('.modal') : null;
+    if (m) {
+      const cl = [...m.classList];
+      if (cl.includes('hy-modal')) return 'modal:hypno';
+      if (cl.includes('shop-modal')) return 'modal:shop';
+      if (cl.includes('rc-modal')) return 'modal:rc';
+      if (cl.includes('seal-modal')) return 'modal:seal';
+      if (cl.includes('bm-modal')) return 'modal:bill';
+      if (cl.includes('dj-modal')) return 'modal:dojo';
+      if (cl.includes('rl-wrap')) return 'modal:relic';
+      if (m.querySelector('.nv-card')) return 'modal:nv';
+      if (m.querySelector('.card.offer')) return 'modal:cards';
+      const extra = cl.filter((c) => c !== 'modal').slice(0, 2).join('.');
+      return 'modal:' + (extra || 'plain');
+    }
+    if (run && run.state && run.state !== 'play') return 'state:' + run.state;
+    return 'no-frame';
+  }
   function finalizeRunStats(tr, why) {
     if (!tr || tr.reported) return;
     tr.reported = true;
@@ -4838,8 +4864,12 @@
     const goldDelta = endGold - tr.startGold, killDelta = endKills - tr.startKills, lvlDelta = endLevel - tr.startLevel;
     const top = [...tr.targets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
       .map(([label, n]) => `${label} ${Math.round(n * 100 / Math.max(1, tr.samples))}%`);
+    const idleTotal = Math.max(1, tr.playMs + tr.idleMs);
+    const topIdle = [...tr.idle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
+      .map(([k, ms]) => `${k} ${Math.round(ms * 100 / idleTotal)}%`);
     const summary = {
       index: tr.index, endReason: why, durationSec, gameTime,
+      playMs: Math.round(tr.playMs), idleMs: Math.round(tr.idleMs), topIdle,
       goldStart: tr.startGold, goldEnd: endGold, goldDelta,
       killsStart: tr.startKills, killsEnd: endKills, killDelta,
       levelStart: tr.startLevel, levelEnd: endLevel, levelDelta: lvlDelta,
@@ -4852,7 +4882,7 @@
     state.runSummaries.unshift(summary);
     if (state.runSummaries.length > 10) state.runSummaries.length = 10;
     const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    log(`第 ${summary.index} 局统计（${why}）：用时 ${fmt(durationSec)}（游戏 ${Math.round(gameTime)}s）· 金币 ${goldDelta >= 0 ? '+' : ''}${goldDelta}（${perMin(goldDelta)}/分）· 击杀 +${killDelta}（${perMin(killDelta)}/分）· 等级 +${lvlDelta} · 目标切换 ${tr.switches} 次${top.length ? ' · 主要目标：' + top.join(' / ') : ''} · A* ${summary.astarCalls} 次/失败 ${summary.astarFails}（预算 ${summary.astarBudgetFails}）· 异常 ${summary.errors}`);
+    log(`第 ${summary.index} 局统计（${why}）：用时 ${fmt(durationSec)}（游戏 ${Math.round(gameTime)}s，游玩 ${Math.round(tr.playMs * 100 / idleTotal)}%）· 金币 ${goldDelta >= 0 ? '+' : ''}${goldDelta}（${perMin(goldDelta)}/分）· 击杀 +${killDelta}（${perMin(killDelta)}/分）· 等级 +${lvlDelta} · 目标切换 ${tr.switches} 次${top.length ? ' · 主要目标：' + top.join(' / ') : ''}${topIdle.length ? ' · 非操作：' + topIdle.join(' / ') : ''} · A* ${summary.astarCalls} 次/失败 ${summary.astarFails}（预算 ${summary.astarBudgetFails}）· 异常 ${summary.errors}`);
   }
   function trackRunStats(run, now) {
     let tr = state.runTrack;
@@ -4861,23 +4891,31 @@
     if (!tr) {
       const safe = (f, d) => { try { return f(); } catch { return d; } };
       tr = state.runTrack = {
-        run, index: ++state.runTrackIndex, startAt: now, lastAt: now,
+        run, index: ++state.runTrackIndex, startAt: now, lastAt: now, lastSampleAt: now,
         startGold: safe(() => Math.floor(run.gold || 0), 0),
         startKills: safe(() => run.stats?.kills ?? 0, 0),
         startLevel: safe(() => run.player?.level ?? 0, 0),
         navStart: nav.stats(), errStart: state.errCount || 0,
         targets: new Map(), lastTarget: '', switches: 0, samples: 0, reported: false,
+        playMs: 0, idleMs: 0, idle: new Map(),
       };
     }
     if (tr.reported) return;
-    tr.lastAt = now;
+    const dt = Math.min(5000, Math.max(0, now - tr.lastSampleAt));
+    tr.lastSampleAt = now; tr.lastAt = now;
     if (run.state === 'over' || run.__pbDisposed) { finalizeRunStats(tr, run.__pbDisposed ? '已离开对局' : '对局结束'); return; }
-    if (run.state === 'play' && now - (state.lastFrame || 0) < 1500) { // 只统计实际在玩的时间
+    const modalNow = typeof document !== 'undefined' ? !!document.querySelector('.modal') : false;
+    if (run.state === 'play' && !modalNow && now - (state.lastFrame || 0) < 1500) { // 实际在玩的时段
+      tr.playMs += dt;
       const label = normTargetLabel(state.target);
       tr.targets.set(label, (tr.targets.get(label) || 0) + 1);
       tr.samples++;
       if (tr.lastTarget && tr.lastTarget !== label) tr.switches++;
       tr.lastTarget = label;
+    } else {
+      const reason = classifyIdle(run);
+      tr.idle.set(reason, (tr.idle.get(reason) || 0) + dt);
+      tr.idleMs += dt;
     }
   }
   // ==================== 定时检查：卡住的弹窗、自动下一局 ====================
@@ -5569,6 +5607,8 @@
         const tr = state.runTrack;
         return {
           index: tr.index, durationSec: Math.round((performance.now() - tr.startAt) / 1000),
+          playMs: Math.round(tr.playMs), idleMs: Math.round(tr.idleMs),
+          topIdle: [...tr.idle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, ms]) => [k, Math.round(ms / 1000)]),
           samples: tr.samples, targetSwitches: tr.switches,
           topTargets: [...tr.targets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5),
         };

@@ -60,10 +60,11 @@ function fmtStatus(d) {
   if (d.runStats) {
     const rs = d.runStats;
     L.push(`本局进行中统计：${rs.durationSec}s · 采样 ${rs.samples} · 目标切换 ${rs.targetSwitches}${rs.topTargets?.length ? ' · 主要目标：' + rs.topTargets.map(([k, n]) => `${k} ${Math.round(n * 100 / Math.max(1, rs.samples))}%`).join(' / ') : ''}`);
+    if (rs.playMs != null) L.push(`本局时间分布：游玩 ${Math.round((rs.playMs || 0) / 1000)}s · 非操作 ${Math.round((rs.idleMs || 0) / 1000)}s${rs.topIdle?.length ? ' · ' + rs.topIdle.map(([k, s]) => `${k} ${s}s`).join(' / ') : ''}`);
   }
   if (d.lastRunSummary) {
     const rs = d.lastRunSummary;
-    L.push(`上局统计（${rs.endReason}）：${rs.durationSec}s · 金币 ${rs.goldDelta >= 0 ? '+' : ''}${rs.goldDelta} · 击杀 +${rs.killDelta} · 等级 +${rs.levelDelta} · 目标切换 ${rs.targetSwitches} · A* ${rs.astarCalls}/失败${rs.astarFails}（预算${rs.astarBudgetFails}）· 异常 ${rs.errors}${rs.topTargets?.length ? ' · 主要目标：' + rs.topTargets.join(' / ') : ''}`);
+    L.push(`上局统计（${rs.endReason}）：${rs.durationSec}s · 金币 ${rs.goldDelta >= 0 ? '+' : ''}${rs.goldDelta} · 击杀 +${rs.killDelta} · 等级 +${rs.levelDelta} · 目标切换 ${rs.targetSwitches} · A* ${rs.astarCalls}/失败${rs.astarFails}（预算${rs.astarBudgetFails}）· 异常 ${rs.errors}${rs.topTargets?.length ? ' · 主要目标：' + rs.topTargets.join(' / ') : ''}${rs.topIdle?.length ? ' · 非操作：' + rs.topIdle.join(' / ') : ''}`);
   }
   return L.join('\n');
 }
