@@ -38,7 +38,8 @@ function fmtStatus(d) {
   const L = [];
   L.push(`[${new Date().toLocaleTimeString()}] ${b.enabled ? (b.allowed ? '运行中' : '暂停') : '总开关关闭'} · ${b.reason || '-'} · 目标：${b.target || '-'} · 距上帧：${b.lastFrameAgeMs ?? '-'}ms${b.devTrace ? ' · Trace开' : ''}`);
   L.push(`诊断：${dg.fps ?? '-'} FPS（${dg.frameMs ?? 0}ms / 峰 ${dg.frameMax ?? 0}）· steer ${dg.steerMs ?? 0}ms / 峰 ${dg.steerMax ?? 0} · A* ${dg.astar?.calls ?? 0}次 ${dg.astar?.ms ?? 0}ms 失败 ${dg.astar?.fails ?? 0}（预算 ${dg.astar?.budgetFails ?? 0}）单次峰 ${dg.astar?.maxMs ?? 0}ms${hk ? ` · 挂钩 ${Object.values(hk).filter(Boolean).length}/${Object.keys(hk).length}` : ''}`);
-  L.push(`开销：弹窗 ${dg.modalMs ?? 0}ms / 峰 ${dg.modalMax ?? 0} · 面板 ${dg.tickMs ?? 0}ms / 峰 ${dg.tickMax ?? 0} · 长任务 ${dg.longTasks ?? 0} / 峰 ${dg.longTaskMax ?? 0}ms · 异常 ${d.errors?.count ?? dg.errors ?? 0}`);
+  const ltb = dg.longTaskBy ? Object.entries(dg.longTaskBy).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' / ') : '';
+  L.push(`开销：弹窗 ${dg.modalMs ?? 0}ms / 峰 ${dg.modalMax ?? 0} · 面板 ${dg.tickMs ?? 0}ms / 峰 ${dg.tickMax ?? 0} · 长任务 ${dg.longTasks ?? 0} / 峰 ${dg.longTaskMax ?? 0}ms${dg.longTaskMaxBy ? `(${dg.longTaskMaxBy})` : ''}${ltb ? ` · 归因 ${ltb}` : ''} · 异常 ${d.errors?.count ?? dg.errors ?? 0}`);
   if (d.errors?.last) L.push(`最近异常：${d.errors.last.where} @ ${new Date(d.errors.last.at).toLocaleTimeString()} · ${String(d.errors.last.msg || '').split('\n')[0].slice(0, 160)}`);
   if (r) L.push(`对局：${r.mode} ${r.state} · 区域 ${r.stage} · 时间 ${r.stageTime}s / ${r.time}s · Lv${p?.level ?? '-'} · HP ${p?.hp ?? '-'}/${p?.maxHp ?? '-'} · 金 ${r.gold} · 击杀 ${r.kills ?? '-'} · Boss ${r.bossAlive ? '在场' : '无'}`);
   else L.push('对局：未开始 / 不在对局');

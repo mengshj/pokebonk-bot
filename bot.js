@@ -196,6 +196,7 @@
       frameMs: 0, frameMax: 0, steerMs: 0, steerMax: 0,
       modalMs: 0, modalMax: 0, tickMs: 0, tickMax: 0,        // 500ms 弹窗处理 / 300ms 面板刷新耗时
       longTaskN: 0, longTaskMax: 0, longTaskAt: 0,           // PerformanceObserver longtask 统计（>50ms 主线程长任务）
+      longTaskBy: {}, longTaskMaxBy: 'game',                 // 长任务归因：game / bot:frame / bot:modal / bot:panel（bot 操作耗时 ≥25ms 才计入 bot）
       lastAt: 0, maxAt: 0,
     },
     errCount: 0, lastErr: null, // 异常统计：frame / 定时器 / 面板刷新捕获到的错误次数与最近一条 {at, where, msg}
@@ -218,6 +219,14 @@
     state.errCount++;
     state.lastErr = { at: Date.now(), where, msg: String(e?.stack || e?.message || e).slice(0, 300) };
   }
+  // 记录 bot 自身操作的时间区间（frame / modal / panel），供 longtask 回调判断长任务是否由 bot 引起
+  function recordBotOp(where, t0, t1) {
+    try {
+      const ops = state.botOps || (state.botOps = []);
+      ops.push({ where, t0, t1 });
+      if (ops.length > 24) ops.shift();
+    } catch {}
+  }
   let longTaskObs = null;                             // 主线程长任务监控（>50ms；Chromium PerformanceObserver）
   try {
     if (typeof PerformanceObserver === 'function') {
@@ -225,7 +234,17 @@
         const dg = state.diag;
         for (const ent of list.getEntries()) {
           dg.longTaskN++;
-          if (ent.duration > dg.longTaskMax) dg.longTaskMax = ent.duration;
+          const start = ent.startTime, end = start + ent.duration;
+          let who = 'game';
+          try {
+            for (const op of state.botOps || []) {     // 只把耗时明显（≥25ms 或 ≥50% 长任务）的 bot 操作归到 bot；游戏帧内顺带调用的微小钩子不算
+              if (op.t1 < start || op.t0 > end) continue;
+              const dur = op.t1 - op.t0;
+              if (dur >= 25 || dur >= ent.duration * 0.5) { who = 'bot:' + op.where; break; }
+            }
+          } catch {}
+          dg.longTaskBy[who] = (dg.longTaskBy[who] || 0) + 1;
+          if (ent.duration > dg.longTaskMax) { dg.longTaskMax = ent.duration; dg.longTaskMaxBy = who; }
           dg.longTaskAt = performance.now();
         }
       });
@@ -1733,6 +1752,7 @@
   }
 
   function frame(run, input) {
+    const frameT0 = performance.now();
     try {
       const now = performance.now();
       if (!cfg.enabled) return;                  // 2026-12-05 F8 总开关：关 → 整个 bot 挂起（frame 早退，只留面板和热键）
@@ -2120,6 +2140,8 @@
         const t = performance.now();
         if (t - (state.lastErrLog || 0) > 30000) { state.lastErrLog = t; state.lastError = String(e?.message || e).slice(0, 120); }
       } catch {}
+    } finally {
+      recordBotOp('frame', frameT0, performance.now());
     }
   }
 
@@ -4090,6 +4112,20 @@
   //   商店：第一个买得起的；老虎机：转一次；其它卡片弹窗（遗物、百变怪、多边兽、道场、契约…）：第一张能点的卡。
   //   催眠貘不选（选了会忘掉招式）。
   // 第 2 步（再过 2.5 秒还开着）：点退出按钮（完成 / 离开 / 现在不要）。只关脚本自己互动打开的弹窗，你自己打开的不关。
+  // 2026-12-30：单件道具拾取提示（「你发现了一件道具！」：一张卡片 + 绿色大按钮「拾取」/ 幽灵按钮「出售」）
+  // 技能只点「拾取」绝不出售；可由 500ms 弹窗定时器或 50ms 快速轮询调用，同一弹窗只点一次。
+  function takeItemPrompt(m) {
+    if (!m || !cfg.enabled || !cfg.autoItem || state.modalEl === m) return false;
+    if (m.querySelector('.cards') || m.querySelector('.sl-msg') || m.querySelector('.sl-max')) return false;  // 卡牌选择/老虎机不走拾取捷径
+    const take = m.querySelector('.actions button.btn.green.big');
+    if (!take || !take.isConnected) return false;
+    const run = state.run;
+    if (!run || run.state === 'over' || !checkAllowed(run)[0]) return false;
+    state.modalEl = m;
+    take.click();
+    log('拿取道具');
+    return true;
+  }
   function handleModal(run, now) {
     if (!cfg.enabled) return;
     const m = document.querySelector('.modal');  // 游戏所有弹窗都用 .modal 外壳
@@ -4179,7 +4215,7 @@
     if (cfg.useNpc && cfg.autoPorygon !== false && m.querySelector('.card.pact.trade') &&
         /Porygon|多边兽/i.test(m.querySelector('h1')?.textContent || '')) {
       if (state.porygonEl !== m) { state.porygonEl = m; state.porygonAt = now; return; }
-      if (now - state.porygonAt < 500) return;
+      if (now - state.porygonAt < 250) return;
       const po = (run.interactables?.list || []).find((o) => o.kind === 'porygon' && Array.isArray(o.data?.offers));
       const offers = po?.data?.offers || [];
       const cards = [...m.querySelectorAll('.card.pact.trade')];
@@ -4283,7 +4319,7 @@
     if (m.classList.contains('dj-modal') || m.querySelector('.dj')) {
       if (!cfg.useNpc) return;
       if (state.dojoEl !== m) { state.dojoEl = m; state.dojoAt = now; state.dojoStep = 0; state.dojoChoice = null; return; }
-      if (now - state.dojoAt < 500) return;
+      if (now - state.dojoAt < 250) return;
       const trialEls = [...m.querySelectorAll('.dj-trial')];
       if (!trialEls.length) return;
       if (state.dojoStep === 0) {
@@ -4419,7 +4455,7 @@
     if (nvIsVitEvo) {
       if (!cfg.autoVitEvo) return;                                               // 开关关掉：不碰这个弹窗
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
-      if (now - state.modalSeen < 700) return;
+      if (now - state.modalSeen < 250) return;
       if (state.vitEvoPicked === m) return;                                      // 已经点过，等它关
       const opts = nvCards.filter((c) => !c.classList.contains('off'));
       if (!opts.length) return;
@@ -4450,7 +4486,7 @@
     if (nvIsMerchant) {
       if (!cfg.autoMerchant) return;                                            // 开关关掉：不碰这个弹窗
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
-      if (now - state.modalSeen < 700) return;
+      if (now - state.modalSeen < 250) return;
       if (state.merchantPicked === m) return;                                   // 已经点过，等它关
       const quality = (c) => {
         const t = nvCardText(c);
@@ -4482,7 +4518,7 @@
     if (nvIsSlowpoke) {
       if (!cfg.autoSlowpoke) return;                                             // 开关关掉：不碰这个弹窗
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
-      if (now - state.modalSeen < 700) return;
+      if (now - state.modalSeen < 250) return;
       if (state.slowpokePicked === m) return;                                    // 已经点过，等它关
       const opts = nvCards.filter((c) => !c.classList.contains('off') && !isLeave(c)); // 跳过不可选和「继续赶路」
       state.slowpokePicked = m;
@@ -4510,7 +4546,7 @@
     if (nvIsDelibird) {
       if (!cfg.autoDelibird) return;                                             // 开关关掉：不碰这个弹窗
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
-      if (now - state.modalSeen < 700) return;
+      if (now - state.modalSeen < 250) return;
       if (state.delibirdPicked === m) return;                                    // 已经点过，等它关
       const gift = nvCards.find((c) => !c.classList.contains('off') && !isLeave(c) && /打开礼物|Abrir el regalo|Open the gift|プレゼントを開ける/i.test(nvCardText(c)))
         || nvCards.find((c) => !c.classList.contains('off') && !isLeave(c));
@@ -4531,7 +4567,7 @@
       if (nvVariant && !cfg.autoVariant) return;
       if (nvRoute && !cfg.autoRoute) return;
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }  // 等渲染稳定
-      if (now - state.modalSeen < 700) return;
+      if (now - state.modalSeen < 250) return;
       const picked = nvStyle ? state.stylePicked : nvTera ? state.teraPicked : nvVariant ? state.variantPicked : state.routePicked;
       if (picked === m) return;                                                // 已经点过，等它关
       if (nvStyle) state.stylePicked = m; else if (nvTera) state.teraPicked = m; else if (nvVariant) state.variantPicked = m; else state.routePicked = m;
@@ -4556,7 +4592,7 @@
     if (rlWrap && rlWrap.querySelector('.rl-cards')) {
       if (!cfg.autoRelic) return;                                              // 开关关掉：不碰这个弹窗
       if (state.relicEl !== m) { state.relicEl = m; state.relicAt = now; state.relicStep = 0; state.relicChoice = null; return; }
-      if (now - state.relicAt < 450) return;                                   // 等渲染稳定
+      if (now - state.relicAt < 250) return;                                   // 等渲染稳定
       const rlTier = (el) => { const mt = /\br([0-4])\b/.exec(el.className || ''); return mt ? +mt[1] : -1; };
       const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
       if (swaps.length) {                                                      // 替换阶段：已有遗物
@@ -4596,10 +4632,7 @@
     }
     // 单件道具（免费球/超级球开出来的）：“拿取”（绿色大按钮）+“出售”。直接拿，绝不出售
     const take = !isSlots && !m.querySelector('.cards') && m.querySelector('.actions button.btn.green.big');
-    if (take) {
-      if (cfg.autoItem && state.modalEl !== m) { state.modalEl = m; setTimeout(() => { if (take.isConnected) { take.click(); log('拿取道具'); } }, 400); }
-      return;
-    }
+    if (take) { takeItemPrompt(m); return; }
     // ===== 满员“想加入队伍”换人弹窗（showParty，build mxvoz5gb 源码实证）=====
     //   来源：allies.caught()（友友球）和 allies.recruit()（巢穴蛋孵化 / 化石 / 事件招募）在
     //   team.length >= cap 时都会弹 showParty：标题「¡{name} quiere unirse a tu equipo!」，
@@ -4622,7 +4655,7 @@
         if (!newCard) return;
         if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; state.partyPicked = null; return; } // 等渲染稳定
         if (state.partyPicked === m) return;                        // 已点过，等弹窗关闭
-        if (now - state.modalSeen < 700) return;
+        if (now - state.modalSeen < 250) return;
         state.partyPicked = m;
         newCard.click();
         log('队伍已满：自动放生新来的（保留现有队伍）');
@@ -4723,7 +4756,14 @@
     }
     const ours = state.modalOurs;
     const age = now - state.modalSeen;
-    if (state.modalStep === 0 && age > 2500) {
+    // 2026-12-30：圣地路线 / 离开圣地、化石这类结构固定且能当场识别的通用弹窗不再固定等 2.5s
+    // （实测每次卡片出现后要等 2.5~3s 才点；识别后 300ms 即可，其它未知通用弹窗仍保守等 2.5s）
+    const quickCards = [...m.querySelectorAll('.cards button.card')].filter(visible);
+    const quickPaths = quickCards.filter((c) => c.className.includes('path'));
+    const quickSanct = quickPaths.length === 2;
+    const quickFossil = ours && ses && ses.kind === 'fossil' && quickCards.length >= 2;
+    const genericWaitMs = (quickSanct || quickFossil) ? 300 : 2500;
+    if (state.modalStep === 0 && age > genericWaitMs) {
       state.modalStep = 1;
       if (ours && ses && (ses.acted || ses.kind === 'hypno')) return;  // 这次互动已经选过一次 / 催眠貘 → 不再选，等着关（ses 可能为空：继发弹窗）
       if (!ours && (isShop || isSlots)) return;                       // 你自己打开的商店、老虎机不碰
@@ -4751,8 +4791,8 @@
         return;
       }
       const ok = m.querySelector('.price.ok');                         // 商店：标着“买得起”的价格
-      const cards = [...m.querySelectorAll('.cards button.card')].filter(visible);
-      const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // 化石（翼龙）：选第二个选项
+      const cards = quickCards;
+      const fossil = quickFossil;                                     // 化石（翼龙）：选第二个选项
       // ===== 2026-12-04 修复：圣地两个弹窗卡片顺序相反，不能无脑选第二张 =====
       // 用户口径：打完 boss 后"点离开/结束"，绝不进加时赛（加时=无限刷怪，收益低又拖时间，还会卡循环）。
       // 0.11.1 源码实证（main-w9TWcdXP）：
@@ -4760,8 +4800,8 @@
       //   showSanctuaryPath  标题"圣坛传送门"              cards[0]=sanct(圣地/打传说) cards[1]=direct(直接加时) → 选 cards[0]
       // 旧代码无脑选 pathCards[1]，在 showSanctuaryPath 上正好选到"直接加时赛"→ 卡循环。
       // 改为按标题区分两个弹窗，各自选正确的那张；标题读不到时按卡片文字兜底。
-      const pathCards = cards.filter((c) => c.className.includes('path'));
-      const isSanctuaryChoice = pathCards.length === 2;
+      const pathCards = quickPaths;
+      const isSanctuaryChoice = quickSanct;
       const title = m.querySelector('h1')?.textContent || '';
       let sanctPick = 1;  // 默认按 showLeaveSanctuary：选第二张（结束）
       if (isSanctuaryChoice) {
@@ -4842,10 +4882,29 @@
       if (cl.includes('bm-modal')) return 'modal:bill';
       if (cl.includes('dj-modal')) return 'modal:dojo';
       if (cl.includes('rl-wrap')) return 'modal:relic';
+      if (cl.includes('sm-modal')) return 'modal:summary';
       if (m.querySelector('.nv-card')) return 'modal:nv';
+      if (m.querySelector('.rl-wrap:not(.nv-wrap)')) return 'modal:relic';
       if (m.querySelector('.card.offer')) return 'modal:cards';
+      if (m.querySelector('.sl-msg') || m.querySelector('.sl-max')) return 'modal:slots';
+      if (m.querySelector('.price')) return 'modal:shop';
+      if (m.querySelector('.pz-end')) return 'modal:pause';
+      if (m.querySelector('.actions button.btn.green.big') && !m.querySelector('.cards')) return 'modal:pickup';
+      const titleFull = m.querySelector('h1')?.textContent || '';
+      const paths = m.querySelectorAll('.cards .card.path');
+      if (paths.length) {
+        if (/portal del santuario|圣坛传送门|el legendario/i.test(titleFull)) return 'modal:sanctuary-path';
+        if (/加时|prórroga|prorroga|overtime/i.test(titleFull)) return 'modal:leave-sanctuary';
+        return 'modal:path-choice';
+      }
+      if (/Porygon|多边兽/i.test(titleFull) && m.querySelector('.card.pact.trade')) return 'modal:porygon';
+      if (/化石|f[oó]sil|fossil/i.test(titleFull) && m.querySelector('.cards button.card')) return 'modal:fossil';
       const extra = cl.filter((c) => c !== 'modal').slice(0, 2).join('.');
-      return 'modal:' + (extra || 'plain');
+      if (extra) return 'modal:' + extra;
+      // 未识别的普通弹窗：带标题/卡片数，便于继续定位（如残留的过渡弹窗、新版本弹窗）
+      const title = titleFull.replace(/\s+/g, ' ').trim().slice(0, 16);
+      const nc = m.querySelectorAll('.cards button.card').length;
+      return 'modal:plain' + (title ? '[' + title + ']' : '') + (nc ? '{' + nc + '}' : '');
     }
     if (run && run.state && run.state !== 'play') return 'state:' + run.state;
     return 'no-frame';
@@ -4931,6 +4990,7 @@
       trackRunStats(run, now);                   // 对局收益统计（金币/击杀/等级/目标分布/寻路/异常）
       handleModal(run, now);                     // 其它弹窗：用最简单的方式处理
       const modalDt = performance.now() - modalAt;
+      recordBotOp('modal', modalAt, modalAt + modalDt);
       const dgm = state.diag;
       dgm.modalMs = dgm.modalMs ? dgm.modalMs * 0.9 + modalDt * 0.1 : modalDt;
       if (modalDt > dgm.modalMax) dgm.modalMax = modalDt;
@@ -4994,6 +5054,14 @@
       }, cfg.restartDelay * 1000);
     } catch (e) { noteError('timer500', e); }
   }, 500);
+  // 2026-12-30：单件道具拾取提示 50ms 快速轮询（原本等 500ms 定时器 + 400ms 延迟，实测每次平均 ~0.67s，2 分钟 22 次）
+  every(() => {
+    if (!cfg.enabled || !cfg.autoItem) return;
+    try {
+      const m = document.querySelector('.modal');
+      if (m && !m.classList.contains('sm-modal') && m !== state.modalEl && !m.querySelector('.cards')) takeItemPrompt(m);
+    } catch (e) { noteError('pickupFast', e); }
+  }, 50);
 
   // ==================== 面板 UI ====================
   const TOGGLES = [                              // [分区, [[设置名, 显示文字, 快捷键], …]]
@@ -5484,7 +5552,21 @@
     addEventListener('keydown', onKey8, true); keyHandlers.push(onKey8);
 
     // 每 0.3 秒刷新状态栏、当前目标、统计和记录
-    let lastStatsHtml = '', lastMainLogRev = -1;
+    let statsCells = null, lastMainLogRev = -1;
+    // 2026-12-30：统计卡片按单元格只改变化的文本（之前本局时间/金币几乎每轮都变，innerHTML 整块重建等于白做比较）
+    const updateStats = (rows) => {
+      const wrap = $('pb-stats');
+      if (!wrap) return;
+      if (!statsCells || statsCells.length !== rows.length) {
+        wrap.innerHTML = rows.map(() => '<div><span></span><b></b></div>').join('');
+        statsCells = [...wrap.children].map((d) => [d.children[0], d.children[1]]);
+      }
+      for (let i = 0; i < rows.length; i++) {
+        const k = String(rows[i][0]), v = String(rows[i][1]), [ks, vb] = statsCells[i];
+        if (ks.textContent !== k) ks.textContent = k;
+        if (vb.textContent !== v) vb.textContent = v;
+      }
+    };
     const hubTicks = [                          // 大探险基地自动化统一顺序（同一时间戳共享一次 hub 可见性检查）
       ['repair', expHubRepairTick], ['refuge', expHubRefugeTick], ['equip', expHubEquipTick], ['sell', expHubSellTick],
       ['expand', expHubExpandTick], ['overflowSell', expHubOverflowSellTick], ['overflowPack', expHubOverflowPackTick], ['next', expHubNextTick],
@@ -5519,12 +5601,15 @@
           else left = e.night ? '红夜' : '无撤离';
         }
       } else if (run && !run.endless && !run.tower) left = fmt(Math.max(0, 600 - (run.stageTime || 0)));
-      const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
-      const statsHtml =
-        cell('本局时间', run ? fmt(run.time || 0) : '-') + cell(expMode ? (run.expedition.openExit ? '撤离窗口' : '下次撤离') : '区域剩余', left) +
-        cell('等级', run?.player?.level ?? '-') + cell('金钱', run ? Math.floor(run.gold || 0) : '-') +
-        cell('击杀', run?.stats?.kills ?? '-') + cell('已刷局数', state.runsDone) + cell('累计击杀', state.totalKills);
-      if (statsHtml !== lastStatsHtml) { lastStatsHtml = statsHtml; $('pb-stats').innerHTML = statsHtml; } // 值没变不重建 DOM
+      updateStats([
+        ['本局时间', run ? fmt(run.time || 0) : '-'],
+        [expMode ? (run.expedition.openExit ? '撤离窗口' : '下次撤离') : '区域剩余', left],
+        ['等级', run?.player?.level ?? '-'],
+        ['金钱', run ? Math.floor(run.gold || 0) : '-'],
+        ['击杀', run?.stats?.kills ?? '-'],
+        ['已刷局数', state.runsDone],
+        ['累计击杀', state.totalKills],
+      ]);
       if (logRev !== lastMainLogRev) { lastMainLogRev = logRev; $('pb-log').textContent = state.log.slice(0, 6).join('\n'); }
       if (logBody) renderLog();
       const dg = state.diag, ns = nav.stats();
@@ -5540,6 +5625,7 @@
       } catch (e) { noteError('panelTick', e); }
       finally {
         const dt = performance.now() - tickStart, dgt = state.diag;
+        recordBotOp('panel', tickStart, performance.now());
         dgt.tickMs = dgt.tickMs ? dgt.tickMs * 0.9 + dt * 0.1 : dt;
         if (dt > dgt.tickMax) dgt.tickMax = dt;
         if (dt > 5 && performance.now() - (state.lastSlowTickLog || 0) > 3000) {
@@ -5567,6 +5653,7 @@
         modalMs: +dg.modalMs.toFixed(2), modalMax: +dg.modalMax.toFixed(2),
         tickMs: +dg.tickMs.toFixed(2), tickMax: +dg.tickMax.toFixed(2),
         longTasks: dg.longTaskN, longTaskMax: +dg.longTaskMax.toFixed(1),
+        longTaskBy: dg.longTaskBy, longTaskMaxBy: dg.longTaskMaxBy,
         fps: dg.frameMs > 1 ? Math.round(1000 / dg.frameMs) : null,
         astar: { calls: ns.astarCalls, ms: +ns.astarMs.toFixed(2), fails: ns.astarFails, budgetFails: ns.astarBudgetFails, maxMs: +ns.astarMaxMs.toFixed(2) },
         errors: state.errCount,
