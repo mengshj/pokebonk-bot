@@ -199,6 +199,7 @@
       lastAt: 0, maxAt: 0,
     },
     errCount: 0, lastErr: null, // 异常统计：frame / 定时器 / 面板刷新捕获到的错误次数与最近一条 {at, where, msg}
+    portalSince: 0, portalSkipUntil: 0, // 传送门久未进入保护（连续强制去传送门 90s → 跳过 60s）
     runTrack: null,            // 当前对局收益统计（金币/击杀/等级/目标分布/A*/异常），对局结束写日志
     runTrackIndex: 0,          // 已开始统计的对局序号
     lastRunSummary: null,      // 最近一局统计结果
@@ -774,7 +775,7 @@
       push({ f: h(scx, scz), k: sk, x: scx, z: scz });
       const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
       let expand = 0, reached = false;
-      const tStart = performance.now(), CALL_BUDGET_MS = 1.5; // 单次 A* 时间上限：每 16 次扩展检查一次，避免单次调用卡住游戏帧
+      const tStart = performance.now(), CALL_BUDGET_MS = 2.5; // 单次 A* 时间上限：每 16 次扩展检查一次，避免单次调用卡住游戏帧
       while (heap.length) {
         const cur = pop();
         if (closed.has(cur.k)) continue;
@@ -1386,15 +1387,24 @@
       else if (o && (hp >= 0.65 || (run.stageTime || 0) >= 360)) forced = { x: o.x, z: o.z, label: o.kind };
       else if (o) state.wantHeal = true;
     } else if (cfg.portal && run.stageCleared) {
-      if (!state.clearedAt) state.clearedAt = performance.now();         // 首领刚倒下：先花 15 秒捡它掉的东西
-      if (performance.now() - state.clearedAt > 15000) {
+      const nowP = performance.now();
+      if (!state.clearedAt) state.clearedAt = nowP;         // 首领刚倒下：先花 15 秒捡它掉的东西
+      if (nowP - state.clearedAt > 15000) {
+        // 2026-12-30 数据优化：10 局统计中有一局「portal」占 54%（29 分钟）、A* 5022 次（其它局约 600~1500）
+        // —— 传送门不可进入时会一直作为强制目标。连续 90 秒仍未进入则暂停传送门目标 60 秒，让 bot 继续正常搜刮后再试。
+        if (!state.portalSince) state.portalSince = nowP;
+        if (nowP >= state.portalSkipUntil && nowP - state.portalSince > 90000) {
+          state.portalSkipUntil = nowP + 60000;
+          state.portalSince = nowP;
+          log('传送门 90 秒未进入，暂时跳过（60 秒后重试）');
+        }
         // 进门前先开掉 45 米内没开的免费球（不开的话游戏会拦一下）；区域时间到 570 秒就不管了，必须在 600 秒前出去
         const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
           .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-        const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
+        const o = free && (run.stageTime || 0) < 570 ? free : (nowP < state.portalSkipUntil ? null : nearestObj(['portal']));
         if (o) forced = { x: o.x, z: o.z, label: o.kind };
       }
-    } else state.clearedAt = 0;
+    } else { state.clearedAt = 0; state.portalSince = 0; state.portalSkipUntil = 0; }
 
     // ===== 2026-12-02 boss 推进修复（0.10.51）=====
     // 现象：里程碑自动刷出的 boss（run.boss.alive）在场，但 target 一直是 coin/freechest，从不"打首领"，
@@ -1732,7 +1742,8 @@
       if (now - dg.maxAt > 1000) { dg.maxAt = now; dg.frameMax = 0; dg.steerMax = 0; dg.modalMax = 0; dg.tickMax = 0; } // longTaskMax 保留累计峰值
       if (dg.lastAt) {
         const gap = now - dg.lastAt;
-        if (gap > 0 && gap < 500) {
+        // 只统计连续对局中的真实帧间隔：>100ms 视为弹窗/切局/加载停顿（另有 longtask 统计主线程卡顿）
+        if (gap > 0 && gap < 100) {
           dg.frameMs = dg.frameMs ? dg.frameMs * 0.92 + gap * 0.08 : gap;
           if (gap > dg.frameMax) dg.frameMax = gap;
         }
